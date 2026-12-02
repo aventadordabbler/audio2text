@@ -1,6 +1,6 @@
 services:
   app:
-    image: registry.neuro.com/library/audio2text:1.0.0
+    image: registry.neuro.com/library/audio2text:1.1.0
     profiles: [app]
     container_name: audio2text-server
     restart: unless-stopped
@@ -33,6 +33,13 @@ services:
       - ./data/certs:/app/data/certs:ro
       - ${DIARIZATION_MODEL_DIR:-./models/diarization}:/app/models/diarization:ro
       - ${DIARIZATION_SEGMENTATION_DIR:-./models/pyannote/segmentation-3.0}:/app/models/pyannote/segmentation-3.0:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
   asr:
     image: ${VLLM_IMAGE:-registry.neuro.com/library/qwenllm-qwen3-asr:latest}
     container_name: audio2text-asr
@@ -109,6 +116,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+
 volumes:
   hf-cache:
   llm-vllm-cache:

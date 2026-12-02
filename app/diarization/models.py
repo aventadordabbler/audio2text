@@ -1,4 +1,4 @@
-"""3D-Speaker model components. No ASR or CUDA runtime is loaded here."""
+"""3D-Speaker model components with CUDA pyannote inference."""
 from __future__ import annotations
 
 import hashlib
@@ -11,6 +11,12 @@ import torchaudio.compliance.kaldi as kaldi
 import yaml
 
 from .campplus.DTDNN import CAMPPlus
+
+
+def cuda_device() -> torch.device:
+    if not torch.cuda.is_available():
+        raise RuntimeError("说话人识别需要可用的 CUDA GPU")
+    return torch.device("cuda")
 
 
 def read_pcm(directory, start, end):
@@ -35,6 +41,7 @@ class Models:
     def __init__(self, root: Path, segmentation_dir: Path, threads=2):
         torch.set_num_threads(threads)
         torch.set_num_interop_threads(1)
+        self.device = cuda_device()
         checkpoint = segmentation_dir / "pytorch_model.bin"
         # Local files are the only input. Fingerprint loaded assets at startup;
         # no preparation command, registry, or downloaded manifest is required.
@@ -50,7 +57,8 @@ class Models:
         self.tag = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
         self.embedding = CAMPPlus(feat_dim=80, embedding_size=192)
         self.embedding.load_state_dict(torch.load(root / "campplus/campplus_cn_en_common.pt",
-                                                 map_location="cpu", weights_only=True))
+                                                 map_location=self.device, weights_only=True))
+        self.embedding.to(self.device)
         self.embedding.eval()
         from funasr import AutoModel
         vad_config = yaml.safe_load((root / "fsmn/config.yaml").read_text())
@@ -61,12 +69,12 @@ class Models:
             frontend=vad_config["frontend"],
             frontend_conf={**vad_config["frontend_conf"], "cmvn_file": str(root / "fsmn/am.mvn")},
             init_param=str(root / "fsmn/model.pt"), model_path=str(root / "fsmn"),
-            device="cpu", ncpu=threads, disable_update=True,
+            device=str(self.device), ncpu=threads, disable_update=True,
             disable_pbar=True, disable_log=True, trust_remote_code=False)
         from pyannote.audio import Model, Inference
-        self.segmentation = Model.from_pretrained(str(checkpoint), map_location="cpu")
+        self.segmentation = Model.from_pretrained(str(checkpoint), map_location=self.device)
         self.segmentation.eval()
-        self.inference = Inference(self.segmentation, window="whole", device=torch.device("cpu"))
+        self.inference = Inference(self.segmentation, window="whole", device=self.device)
 
     def _masks(self, samples):
         regions = self.vad.generate(input=samples, cache={}, is_final=True, fs=16000, disable_pbar=True)
@@ -110,7 +118,7 @@ class Models:
             if len(clip) < 400:
                 continue
             clip = np.tile(clip, -(-24000 // len(clip)))[:24000]
-            feature = kaldi.fbank(torch.from_numpy(clip.copy()).unsqueeze(0), num_mel_bins=80,
+            feature = kaldi.fbank(torch.from_numpy(clip.copy()).to(self.device).unsqueeze(0), num_mel_bins=80,
                                   sample_frequency=16000, dither=0)
             features.append(feature - feature.mean(0, keepdim=True))
         if not features:
@@ -118,7 +126,7 @@ class Models:
         with torch.inference_mode():
             embeddings = torch.nn.functional.normalize(self.embedding(torch.stack(features)), dim=1)
             mean = embeddings.mean(0)
-            return torch.nn.functional.normalize(mean, dim=0).numpy().tolist()
+            return torch.nn.functional.normalize(mean, dim=0).cpu().numpy().tolist()
 
     def embed(self, samples):
         return self._embed_clean(self._clean_samples(samples))

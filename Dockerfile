@@ -28,6 +28,7 @@ COPY --from=uv /uv /uvx /bin/
 COPY pyproject.toml README.md uv.lock ./
 COPY app ./app
 RUN uv sync --frozen --no-dev
+RUN .venv/bin/python -c "import pathlib, torch; assert torch.version.cuda == '12.4', torch.version.cuda; assert torch.backends.cuda.is_built(); assert (pathlib.Path(torch.__file__).parent / 'lib/libtorch_cuda.so').is_file(); print('Verified PyTorch', torch.__version__, 'CUDA', torch.version.cuda)"
 COPY --from=frontend /frontend/dist ./web/dist
 COPY main.py ./main.py
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1

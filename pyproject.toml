@@ -33,13 +33,13 @@ url = "https://mirrors.aliyun.com/pypi/simple/"
 default = true
 
 [[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://mirror.sjtu.edu.cn/pytorch-wheels/cpu/"
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
-torchaudio = { index = "pytorch-cpu" }
+torch = { index = "pytorch-cu124" }
+torchaudio = { index = "pytorch-cu124" }
 
 [build-system]
 requires = ["hatchling"]

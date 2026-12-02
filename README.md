@@ -4,7 +4,7 @@ Audio2Text 是一个面向会议场景的实时语音转写系统。它从浏览
 
 普通用户请参阅[用户操作手册](docs/user-manual.md)；部署和运维请参阅[部署手册](docs/deployment.md)。
 
-应用服务默认运行在 CPU 环境。ASR 和大语言模型通过 OpenAI 兼容接口调用，因此可以连接远程服务，也可以在 GPU 主机上通过 Compose 启动本地 vLLM。录音、转写和会议元数据都保存在服务端，客户端只负责采集、展示和控制。
+应用服务的说话人识别要求 CUDA GPU。ASR 和大语言模型通过 OpenAI 兼容接口调用，因此可以连接远程服务，也可以在 GPU 主机上通过 Compose 启动本地 vLLM。录音、转写和会议元数据都保存在服务端，客户端只负责采集、展示和控制。
 
 ## 功能
 
@@ -27,7 +27,7 @@ flowchart LR
     A --> R[会议实时会话]
     R --> V[VAD 与固定窗口调度]
     V -->|OpenAI 兼容 HTTP| S[ASR 服务<br/>Qwen / transcription]
-    A --> D[说话人校正工作者<br/>CPU 子进程]
+    A --> D[说话人校正工作者<br/>CUDA GPU]
     D --> M[CAM++ / FSMN-VAD / pyannote]
     A --> L[纪要服务]
     L -->|OpenAI 兼容 HTTP| T[大语言模型]
@@ -56,7 +56,7 @@ AudioWorklet 将麦克风混合为单声道 PCM16。优先创建 16 kHz AudioCon
 
 归档格式是 16 kHz、单声道、16 位小端 PCM 分片。导出时只读取清单声明的采样范围，录音中断后遗留在分片文件末尾的未提交字节不会进入 WAV 文件。
 
-`app/diarization/` 是独立的 CPU 说话人校正工作者。它通过持久化任务状态和事件日志支持重启恢复，不阻塞实时录音连接。
+`app/diarization/` 是独立的 CUDA 说话人校正工作者。它通过持久化任务状态和事件日志支持重启恢复，不阻塞实时录音连接。
 
 `app/stage_summaries.py` 根据 16 kHz 归档采样数划分非重叠窗口。ASR 定稿只发送内存水位通知；暂停/结束会先持久化准确的封口边界，但不会等待 LLM。后台工作者负责 LLM 调用、最多三次瞬时失败重试和 WebSocket 推送，因此录音协程不承担模型推理。服务重启后，生成中的窗口恢复为待处理状态，并根据已登记会议的归档和定稿转写补齐尚未入库的窗口。
 
@@ -83,7 +83,7 @@ Qwen 前缀续写要求服务支持 `input_audio`、assistant 前缀、`continue
 
 ### 说话人模型
 
-说话人校正运行在应用服务器 CPU 子进程中，采用 FSMN-VAD、CAM++ 中文/英文声纹和 `pyannote/segmentation-3.0` 局部分段。模型只从本地目录读取，不在运行时联网下载。
+说话人校正运行在应用服务器的独立 CUDA 子进程中，采用 GPU 版 FSMN-VAD、CAM++ 中文/英文声纹和 `pyannote/segmentation-3.0` 局部分段。模型只从本地目录读取，不在运行时联网下载。
 
 ### 纪要模型
 
@@ -169,7 +169,7 @@ Qwen 模式在窗口内继续使用前缀回退；文件转写模式对相邻窗
 
 ### 方案 A：应用服务 + 远程模型
 
-这是最简单的部署方式。应用运行在 CPU 服务器，ASR 和大语言模型地址填写可从该服务器访问的 OpenAI 兼容地址。
+这是最简单的部署方式。应用运行在提供 CUDA GPU 的服务器上，ASR 和大语言模型地址填写可从该服务器访问的 OpenAI 兼容地址。
 
 ```bash
 cp .env.example .env

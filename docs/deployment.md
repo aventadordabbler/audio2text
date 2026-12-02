@@ -2,11 +2,11 @@
 
 本文以离线环境导入镜像部署为主。所有命令均在项目根目录执行。compose.yaml 提供三个独立服务：
 
-- app：Audio2Text 应用服务，CPU 运行，不加载 ASR/LLM 权重；
+- app：Audio2Text 应用服务，需要可见的 CUDA GPU，不加载 ASR/LLM 权重；
 - asr：可选的本地 Qwen ASR 模型服务，需要 NVIDIA GPU；
 - llm：可选的本地 vLLM 大语言模型服务，需要 NVIDIA GPU。
 
-ASR 和 LLM 也可以使用外部的 OpenAI 兼容服务。使用外部模型时，只启动 app。
+ASR 和 LLM 也可以使用外部的 OpenAI 兼容服务。使用外部模型时，只启动 app。宿主机和容器运行应用时都需要可用的 CUDA GPU，容器需要由运行时暴露 NVIDIA GPU。
 
 ## 1. 准备离线部署包
 

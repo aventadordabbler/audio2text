@@ -3,10 +3,11 @@ import json
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from app.audio import SpeechSession, StreamOptions
 from app.diarization.finalize import global_timeline, label_document
-from app.diarization.models import Models
+from app.diarization.models import Models, cuda_device
 from app.diarization.service import DiarizationService
 from app.diarization.state import SpeakerState, label_segment
 from app.meetings import MeetingStore
@@ -19,6 +20,18 @@ FIXTURE = Path(__file__).parent / "fixtures" / "voiceprint_diarization_phase1.js
 
 def fixture():
     return json.loads(FIXTURE.read_text())
+
+
+def test_cuda_device_requires_cuda(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    assert cuda_device() == torch.device("cuda")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    try:
+        cuda_device()
+    except RuntimeError as error:
+        assert "CUDA" in str(error)
+    else:
+        raise AssertionError("cuda_device must reject a missing CUDA runtime")
 
 
 def test_window_diagnostics_does_not_inherit_registered_identity_across_tracks(tmp_path):

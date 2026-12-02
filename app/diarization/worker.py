@@ -42,7 +42,7 @@ class ModelWorker:
         if error := self.readiness():
             raise WorkerError(error)
         env = {**os.environ, "OMP_NUM_THREADS": str(self.settings.diarization_threads),
-               "MKL_NUM_THREADS": str(self.settings.diarization_threads), "CUDA_VISIBLE_DEVICES": "",
+               "MKL_NUM_THREADS": str(self.settings.diarization_threads),
                "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "PYTHONUNBUFFERED": "1"}
         self.process = await asyncio.create_subprocess_exec(
             # Use the app's environment while keeping model inference in a child
