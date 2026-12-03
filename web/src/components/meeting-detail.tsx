@@ -109,6 +109,8 @@ export function MeetingDetail({
   const importJob = meeting.import_job
   const importBusy = ["queued", "running"].includes(importJob?.status || "")
   const recording = status === "recording" && state.localRecording && !state.finishing
+  const canRetryDiarization = status === "ended" && (!imported || importJob?.status === "ready") &&
+    ["failed", "unavailable"].includes(meeting.processing.status)
   const textLength = Array.from(meeting.text).length
   const seconds =
     meeting.duration_seconds +
@@ -545,6 +547,17 @@ export function MeetingDetail({
               )}
               <div className="transcript-footer">
                 <div className="document-footer-actions">
+                  {canRetryDiarization && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={state.busy}
+                      onClick={() => void session.retryDiarization()}
+                    >
+                      {state.busy && <LoaderCircle className="animate-spin" />}
+                      重试说话人校正
+                    </Button>
+                  )}
                   <label className="scroll-toggle">
                     <span>自动滚动</span>
                     <Switch

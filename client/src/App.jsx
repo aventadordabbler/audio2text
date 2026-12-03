@@ -1951,6 +1951,37 @@ export function App() {
                       </button>
                       <div className="document-footer">
                         <div className="document-footer-actions">
+                          {processingText && (
+                            <span
+                              className={speakerStatusClassName}
+                              role="status"
+                              aria-label={speakerStatusLabel}
+                              title={speakerStatusError || processingText}
+                              tabIndex={speakerStatusError ? 0 : undefined}
+                            >
+                              <i className="speaker-status-dot" />
+                              <span>{processingText}</span>
+                              {canRetryDiarization && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  disabled={retryingDiarization || correcting}
+                                  onClick={retryDiarization}
+                                  aria-label="重试说话人校正"
+                                  title="重试说话人校正"
+                                >
+                                  {retryingDiarization ? (
+                                    <LoaderCircle
+                                      size={12}
+                                      className="animate-spin"
+                                    />
+                                  ) : (
+                                    <RefreshCw size={12} />
+                                  )}
+                                </Button>
+                              )}
+                            </span>
+                          )}
                           <label className="scroll-toggle">
                             <span>自动滚动</span>
                             <Switch
