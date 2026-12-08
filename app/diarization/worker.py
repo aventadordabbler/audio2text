@@ -51,6 +51,7 @@ class ModelWorker:
             "--models", str(self.settings.diarization_model_dir.resolve()),
             "--segmentation-dir", str(self.settings.diarization_segmentation_dir.resolve()),
             "--threads", str(self.settings.diarization_threads),
+            "--batch-size", str(self.settings.diarization_batch_size),
             cwd=ROOT, env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             limit=4 * 1024 * 1024)

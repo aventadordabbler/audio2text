@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     diarization_segmentation_dir: Path = Path("models/pyannote/segmentation-3.0")
     diarization_workers: int = Field(default=2, ge=1, le=8)
     diarization_threads: int = Field(default=2, ge=1, le=32)
+    diarization_batch_size: int = Field(default=32, ge=1, le=128)
     diarization_timeout_seconds: float = Field(default=120, ge=5, le=1800)
     diarization_final_timeout_seconds: float | None = Field(default=None, ge=10, le=86400)
     audio_import_max_bytes: int = Field(default=4 * 1024 * 1024 * 1024, ge=1024)

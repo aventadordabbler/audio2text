@@ -12,6 +12,7 @@ def main():
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--segmentation-dir", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
     output = sys.stdout
     def send(value):
@@ -22,7 +23,7 @@ def main():
         try:
             from .models import Models
             from .clustering import cluster_file
-            models = Models(args.models, args.segmentation_dir, args.threads)
+            models = Models(args.models, args.segmentation_dir, args.threads, args.batch_size)
             send({"ready": True, "model_tag": models.tag})
         except Exception:
             traceback.print_exc()
@@ -33,6 +34,8 @@ def main():
                 request = json.loads(line)
                 if request["type"] == "window":
                     result = models.window(request)
+                elif request["type"] == "offline_batch":
+                    result = models.offline_batch(request)
                 elif request["type"] == "embed":
                     result = {"model_tag": models.tag,
                               "embedding": models.embed_archive(request["directory"], int(request["samples"]))}

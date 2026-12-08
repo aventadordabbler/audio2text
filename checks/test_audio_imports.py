@@ -73,6 +73,9 @@ class SpeakerWorker:
     async def request(self, request):
         if request["type"] == "cluster":
             return {"centroids": [[1.0, 0.0]]}
+        if request["type"] == "offline_batch":
+            return {"windows": [await self.request({**window, "type": "window"})
+                                 for window in request["windows"]]}
         start, end = request["start"], request["end"]
         return {"model_tag": "fixture", "start": start, "end": end,
                 "speakers": [{"local_id": 0, "embedding": [1.0, 0.0], "clean_ms": (end - start) / 16,

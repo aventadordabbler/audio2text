@@ -40,21 +40,30 @@ async def benchmark(args, concurrency, settings):
                 directory = Path(temporary)
                 state = SpeakerState(directory)
                 started, processed = time.perf_counter(), 0
-                while payload := DiarizationService._window(args.meeting_dir, processed, True):
+                batches = DiarizationService._offline_batches(
+                    args.meeting_dir, settings.diarization_batch_size
+                )
+                for batch in batches:
                     if args.max_seconds and processed >= args.max_seconds * 16000:
                         break
                     if args.max_seconds:
-                        payload["end"] = min(payload["end"], round(args.max_seconds * 16000))
+                        limit = round(args.max_seconds * 16000)
+                        batch = [{**window, "end": min(window["end"], limit)} for window in batch
+                                 if window["start"] < limit]
+                        if not batch:
+                            break
                     if args.realtime:
-                        await asyncio.sleep(max(0, payload["end"] / 16000 - (time.perf_counter() - started)))
+                        await asyncio.sleep(max(0, batch[-1]["end"] / 16000 - (time.perf_counter() - started)))
                     before = time.perf_counter()
-                    result = await request(payload)
-                    await asyncio.to_thread(state.accept, result)
+                    result = await request({"type": "offline_batch", "directory": str(args.meeting_dir.resolve()),
+                                            "windows": batch})
+                    for window in result["windows"]:
+                        await asyncio.to_thread(state.accept, window)
                     elapsed = time.perf_counter() - before
                     windows.append(elapsed)
                     if args.realtime:
-                        latencies.append(time.perf_counter() - started - result["end"] / 16000)
-                    processed = result["end"]
+                        latencies.append(time.perf_counter() - started - result["windows"][-1]["end"] / 16000)
+                    processed = result["windows"][-1]["end"]
                 live_seconds = time.perf_counter() - started
                 before = time.perf_counter()
                 scores = None

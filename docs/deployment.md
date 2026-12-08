@@ -212,6 +212,7 @@ docker compose --profile app --profile asr --profile llm ps
 | DIARIZATION_SEGMENTATION_DIR | models/pyannote/segmentation-3.0 | 宿主机 segmentation 模型目录，挂载到容器 /app/models/pyannote/segmentation-3.0。 |
 | DIARIZATION_WORKERS | 2 | 说话人校正后台工作者数量。 |
 | DIARIZATION_THREADS | 2 | 每个说话人工作者使用的线程数。 |
+| DIARIZATION_BATCH_SIZE | 32 | 离线说话人模型的 GPU 批大小。 |
 | DIARIZATION_TIMEOUT_SECONDS | 600 | 单次说话人处理超时时间，单位秒。 |
 | DIARIZATION_FINAL_TIMEOUT_SECONDS | 空 | 会议结束时的说话人处理超时；为空时使用应用的动态超时。 |
 

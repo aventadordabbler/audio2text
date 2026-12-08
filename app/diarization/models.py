@@ -38,9 +38,10 @@ def read_pcm(directory, start, end):
 
 
 class Models:
-    def __init__(self, root: Path, segmentation_dir: Path, threads=2):
+    def __init__(self, root: Path, segmentation_dir: Path, threads=2, batch_size=32):
         torch.set_num_threads(threads)
         torch.set_num_interop_threads(1)
+        self.batch_size = batch_size
         self.device = cuda_device()
         checkpoint = segmentation_dir / "pytorch_model.bin"
         # Local files are the only input. Fingerprint loaded assets at startup;
@@ -97,6 +98,42 @@ class Models:
         clean = active & (active.sum(1) == 1)[:, None]
         return frames, centers, active, clean
 
+    def _feature_clips(self, samples):
+        clips = []
+        for offset in range(0, max(1, len(samples) - 12000), 12000):
+            clip = samples[offset:offset + 24000]
+            if len(clip) < 400:
+                continue
+            clips.append(np.tile(clip, -(-24000 // len(clip)))[:24000])
+        return clips
+
+    def _embed_clean_batch(self, samples_list):
+        result = [None] * len(samples_list)
+        jobs, ranges = [], []
+        for index, samples in enumerate(samples_list):
+            start = len(jobs)
+            jobs.extend(self._feature_clips(samples))
+            ranges.append((index, start, len(jobs)))
+        if not jobs:
+            return result
+        embeddings = []
+        for start in range(0, len(jobs), self.batch_size):
+            batch = torch.from_numpy(np.stack(jobs[start:start + self.batch_size])).to(self.device)
+            with torch.inference_mode():
+                features = torch.vmap(
+                    lambda clip: kaldi.fbank(clip.unsqueeze(0), num_mel_bins=80,
+                                              sample_frequency=16000, dither=0)
+                )(batch)
+                features = features - features.mean(1, keepdim=True)
+                embeddings.append(torch.nn.functional.normalize(self.embedding(features), dim=1))
+        embeddings = torch.cat(embeddings)
+        for index, start, end in ranges:
+            if start == end:
+                continue
+            mean = embeddings[start:end].mean(0)
+            result[index] = torch.nn.functional.normalize(mean, dim=0).cpu().numpy().tolist()
+        return result
+
     def _clean_samples(self, samples):
         parts = []
         for start in range(0, len(samples), 160000):
@@ -112,21 +149,7 @@ class Models:
         return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
 
     def _embed_clean(self, samples):
-        features = []
-        for offset in range(0, max(1, len(samples) - 12000), 12000):
-            clip = samples[offset:offset + 24000]
-            if len(clip) < 400:
-                continue
-            clip = np.tile(clip, -(-24000 // len(clip)))[:24000]
-            feature = kaldi.fbank(torch.from_numpy(clip.copy()).to(self.device).unsqueeze(0), num_mel_bins=80,
-                                  sample_frequency=16000, dither=0)
-            features.append(feature - feature.mean(0, keepdim=True))
-        if not features:
-            return None
-        with torch.inference_mode():
-            embeddings = torch.nn.functional.normalize(self.embedding(torch.stack(features)), dim=1)
-            mean = embeddings.mean(0)
-            return torch.nn.functional.normalize(mean, dim=0).cpu().numpy().tolist()
+        return self._embed_clean_batch([samples])[0]
 
     def embed(self, samples):
         return self._embed_clean(self._clean_samples(samples))
@@ -166,6 +189,71 @@ class Models:
                 turns.append({"start_ms": low, "end_ms": high, "local_ids": ids})
         return {"model_tag": self.tag, "speakers": speakers, "turns": turns, "start": start, "end": end,
                 "fresh_from": fresh}
+
+    def offline_batch(self, request):
+        windows = request["windows"]
+        if not windows:
+            return {"windows": []}
+        samples = []
+        regions = []
+        padded = []
+        for window in windows:
+            audio = read_pcm(request["directory"], int(window["start"]), int(window["end"]))
+            samples.append(audio)
+            result = self.vad.generate(input=audio, cache={}, is_final=True, fs=16000, disable_pbar=True)
+            regions.append(result[0].get("value", []) if result else [])
+            padded.append(np.pad(audio, (0, 160000 - len(audio))))
+        batch = torch.from_numpy(np.stack(padded)).unsqueeze(1)
+        with torch.inference_mode():
+            outputs = self.inference.infer(batch)
+        results, speaker_audio = [], []
+        for window, audio, local_regions, output in zip(windows, samples, regions, outputs):
+            if output.ndim == 3:
+                output = output[0]
+            frames = self.segmentation.receptive_field
+            centers = np.array([frames[i].middle for i in range(len(output))])
+            voiced = np.zeros(len(output), dtype=bool)
+            for low, high in local_regions:
+                if low >= 0 and high >= 0:
+                    voiced |= (centers >= low / 1000) & (centers < high / 1000)
+            voiced &= centers < len(audio) / 16000
+            active = (output >= 0.5) & voiced[:, None]
+            clean = active & (active.sum(1) == 1)[:, None]
+            start, end = int(window["start"]), int(window["end"])
+            fresh = max(start, int(window.get("fresh_from", start)))
+            indices = np.searchsorted(centers, np.arange(len(audio)) / 16000, side="right") - 1
+            indices = np.clip(indices, 0, len(clean) - 1)
+            speakers = []
+            for local_id in range(active.shape[1]):
+                selected = clean[:, local_id][indices]
+                selected_audio = audio[selected]
+                if not active[:, local_id].any():
+                    continue
+                embedding_index = len(speaker_audio)
+                speaker_audio.append(selected_audio if len(selected_audio) >= 5600
+                                     else np.zeros(0, dtype=np.float32))
+                speakers.append({"local_id": local_id, "embedding_index": embedding_index,
+                                 "active_ms": round(float(np.count_nonzero(active[:, local_id]) * frames.step * 1000), 3),
+                                 "clean_ms": len(selected_audio) / 16,
+                                 "fresh_ms": int(np.count_nonzero(selected[max(0, fresh - start):])) / 16})
+            turns = []
+            for i, row in enumerate(active):
+                ids = np.flatnonzero(row).tolist()
+                low = max(start / 16, (start / 16000 + centers[i] - frames.step / 2) * 1000)
+                high = min(end / 16, low + frames.step * 1000)
+                if not ids or high <= low:
+                    continue
+                if turns and turns[-1]["local_ids"] == ids and low - turns[-1]["end_ms"] < 2:
+                    turns[-1]["end_ms"] = high
+                else:
+                    turns.append({"start_ms": low, "end_ms": high, "local_ids": ids})
+            results.append({"model_tag": self.tag, "speakers": speakers, "turns": turns,
+                            "start": start, "end": end, "fresh_from": fresh})
+        embeddings = self._embed_clean_batch(speaker_audio)
+        for result in results:
+            for speaker in result["speakers"]:
+                speaker["embedding"] = embeddings[speaker.pop("embedding_index")]
+        return {"windows": results}
 
     def embed_archive(self, directory, samples):
         parts = [read_pcm(directory, start, min(start + 160000, samples))

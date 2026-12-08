@@ -266,6 +266,21 @@ def test_diarization_candidates_follow_meeting_scope():
     })] == ["speaker-a", "speaker-b", "speaker-c"]
 
 
+def test_offline_batches_keep_boundary_context_and_resume(tmp_path):
+    archive = AudioArchive(tmp_path)
+    archive.begin()
+    archive.append(np.zeros(25 * 16000, dtype=np.float32))
+    archive.end()
+
+    batches = list(DiarizationService._offline_batches(tmp_path, 2))
+    windows = [window for batch in batches for window in batch]
+    assert [(window["start"], window["end"], window["fresh_from"]) for window in windows] == [
+        (0, 160000, 0), (144000, 304000, 160000), (288000, 400000, 304000),
+    ]
+    resumed = list(DiarizationService._offline_batches(tmp_path, 2, processed=160000))
+    assert resumed[0][0] == {"start": 144000, "end": 304000, "fresh_from": 160000}
+
+
 def test_embedding_preprocessing_keeps_only_clean_single_speaker_frames():
     models = Models.__new__(Models)
 

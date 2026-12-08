@@ -83,7 +83,7 @@ Qwen 前缀续写要求服务支持 `input_audio`、assistant 前缀、`continue
 
 ### 说话人模型
 
-说话人校正运行在应用服务器的独立 CUDA 子进程中，采用 GPU 版 FSMN-VAD、CAM++ 中文/英文声纹和 `pyannote/segmentation-3.0` 局部分段。模型只从本地目录读取，不在运行时联网下载。
+说话人校正运行在应用服务器的独立 CUDA 子进程中，采用 GPU 版 FSMN-VAD、CAM++ 中文/英文声纹和 `pyannote/segmentation-3.0` 局部分段。实时会议继续按窗口处理；离线导入按 10 秒块批量送入 GPU，相邻块保留 1 秒上下文，完成后按时间顺序回放会议级身份关联并做全局聚类。模型只从本地目录读取，不在运行时联网下载。
 
 ### 纪要模型
 
@@ -155,7 +155,7 @@ Qwen 模式在窗口内继续使用前缀回退；文件转写模式对相邻窗
 
 导入会议的 `source=wav`、会议状态为 `ended`；独立的 `import_job.status` 表示 `queued/running/ready/failed`，`stage` 依次为 `transcribing/diarizing/summarizing`。录音创建的会议保持原有状态流转，`source=recording`、`import_job=null`。导入详情通过 HTTP 轮询更新，不连接录音或阶段总结 WebSocket，也不产生实时阶段总结。
 
-后台顺序读取音频，复用已配置的 ASR 模型适配器、说话人校正与纪要服务；不受实时接收队列的积压限制。任务和转写检查点持久化，重启后自动续处理；多次中断后标记失败，可手动重试。ASR 失败从最后保存的句段继续，总结失败仅重试总结。处理中的导入会议暂不允许删除或手动生成纪要，上传完成后离开页面不影响后台处理。
+后台顺序读取音频，复用已配置的 ASR 模型适配器与纪要服务；离线说话人校正使用独立的 GPU 批处理路径，不受实时接收队列的积压限制。任务和转写检查点持久化，重启后自动续处理；多次中断后标记失败，可手动重试。ASR 失败从最后保存的句段继续，总结失败仅重试总结。处理中的导入会议暂不允许删除或手动生成纪要，上传完成后离开页面不影响后台处理。
 
 导入前需配置 ASR 和大语言模型。说话人模型缺失或校正失败时保留转写并继续生成纪要，页面明确显示说话人处理状态，模型就绪后可重试校正。说话人是会议内的匿名编号；重叠讲话沿用现有多说话人标注能力，不提供音源分离或实名声纹匹配。
 
@@ -240,8 +240,9 @@ Windows 标准版（Electron 35.7.5）安装包和便携版使用 `npm run dist:
 | `ASR_STRIDE_SECONDS` | `2` | ASR 窗口推进步长 |
 | `DIARIZATION_MODEL_DIR` | `models/diarization` | CAM++、FSMN-VAD 权重目录 |
 | `DIARIZATION_SEGMENTATION_DIR` | `models/pyannote/segmentation-3.0` | segmentation 权重目录 |
-| `DIARIZATION_WORKERS` | `1` | 说话人后台工作者数量 |
+| `DIARIZATION_WORKERS` | `2` | 说话人后台工作者数量 |
 | `DIARIZATION_THREADS` | `2` | 每个工作者的推理线程数 |
+| `DIARIZATION_BATCH_SIZE` | `32` | 离线说话人模型的 GPU 批大小 |
 | `AUDIO_IMPORT_MAX_BYTES` | `5368709120` | 单个 WAV/MP3 上传大小上限（5 GiB） |
 | `AUDIO_IMPORT_MAX_SECONDS` | `28800` | 导入音频时长上限（8 小时） |
 | `AUDIO_IMPORT_WORKERS` | `1` | 同时处理的导入任务数 |

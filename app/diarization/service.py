@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 FINAL_TIMEOUT_BASE_SECONDS = 5 * 60
 FINAL_TIMEOUT_SECONDS_PER_AUDIO_SECOND = 2
+OFFLINE_WINDOW_SAMPLES = 160000
+# One-second context keeps boundary decisions stable without realtime one-second cadence.
+OFFLINE_STEP_SAMPLES = 144000
 
 
 class DiarizationService:
@@ -110,6 +113,30 @@ class DiarizationService:
                     "start": max(capture["start"], next_end - 160000), "end": next_end,
                     "fresh_from": cursor}
         return None
+
+    @staticmethod
+    def _offline_batches(directory, batch_size, processed=0):
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
+        manifest = json.loads((directory / "audio/manifest.json").read_text())
+        batch = []
+        for capture in manifest["captures"]:
+            cursor, previous_end = capture["start"], None
+            while cursor < capture["end"]:
+                end = min(cursor + OFFLINE_WINDOW_SAMPLES, capture["end"])
+                if end > processed:
+                    batch.append({"start": cursor, "end": end,
+                                  "fresh_from": capture["start"] if previous_end is None
+                                  else max(processed, previous_end)})
+                previous_end = end
+                if len(batch) >= batch_size:
+                    yield batch
+                    batch = []
+                if end == capture["end"]:
+                    break
+                cursor += OFFLINE_STEP_SAMPLES
+        if batch:
+            yield batch
 
     async def _apply(self, meeting_id, state):
         transcript = self.store.transcript(meeting_id)
@@ -246,15 +273,26 @@ class DiarizationService:
         if not self.closed:
             await self._minutes(meeting_id)
 
-    async def _correct(self, meeting_id):
+    async def _correct(self, meeting_id, offline=False):
         directory = self.store.directory(meeting_id)
         meeting = await asyncio.to_thread(self.store.get, meeting_id)
         candidates = await asyncio.to_thread(self._voiceprint_candidates, meeting)
         state = await asyncio.to_thread(SpeakerState, directory, candidates)
-        while payload := await asyncio.to_thread(self._window, directory, state.value["processed"], True):
-            result = await self.request(payload)
-            await asyncio.to_thread(state.accept, result)
-            await asyncio.sleep(0)  # Let waiting live meetings enter the worker pool.
+        if offline:
+            batches = await asyncio.to_thread(
+                lambda: list(self._offline_batches(directory, self.settings.diarization_batch_size,
+                                                    state.value["processed"]))
+            )
+            for windows in batches:
+                result = await self.request({"type": "offline_batch", "directory": str(directory.resolve()),
+                                             "windows": windows})
+                for window in result["windows"]:
+                    await asyncio.to_thread(state.accept, window)
+        else:
+            while payload := await asyncio.to_thread(self._window, directory, state.value["processed"], True):
+                result = await self.request(payload)
+                await asyncio.to_thread(state.accept, result)
+                await asyncio.sleep(0)  # Let waiting live meetings enter the worker pool.
         transcript = self.store.transcript(meeting_id)
         document = await asyncio.to_thread(transcript.read)
         if not state.log.exists():
@@ -317,7 +355,7 @@ class DiarizationService:
                 async with asyncio.timeout(self._final_timeout_seconds(
                     audio.samples if audio is not None else 0
                 )):
-                    completed = await self._correct(meeting_id)
+                    completed = await self._correct(meeting_id, offline=True)
                 if not completed:
                     await self._status(meeting_id, "failed", "未生成有效的说话人时间线，请检查音频内容或模型配置。")
                     return False
