@@ -11,7 +11,7 @@ def cluster_file(path, limit=4000, max_speakers=16):
     # Keep a deterministic reservoir per online identity, including minority speakers.
     pools, counts = {}, {}
     random = np.random.default_rng(42)
-    with open(path) as source:
+    with open(path, encoding="utf-8") as source:
         for line in source:
             entry = json.loads(line)
             for speaker in entry.get("evidence", []):

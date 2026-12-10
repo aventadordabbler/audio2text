@@ -1,15 +1,18 @@
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 import numpy as np
 import torch
 
 from app.audio import SpeechSession, StreamOptions
+from app.diarization.clustering import cluster_file
 from app.diarization.finalize import global_timeline, label_document
 from app.diarization.models import Models, cuda_device
 from app.diarization.service import DiarizationService
 from app.diarization.state import SpeakerState, label_segment
+from app.diarization.worker import ModelWorker, WorkerError
 from app.meetings import MeetingStore
 from app.recordings import AudioArchive
 from app.transcripts import plain_text
@@ -32,6 +35,34 @@ def test_cuda_device_requires_cuda(monkeypatch):
         assert "CUDA" in str(error)
     else:
         raise AssertionError("cuda_device must reject a missing CUDA runtime")
+
+
+def test_worker_preserves_child_exception_details(caplog):
+    worker = ModelWorker.__new__(ModelWorker)
+    response = {
+        "error": "inference_failed",
+        "exception_type": "ValueError",
+        "exception_message": "invalid clustering input",
+        "traceback": "Traceback (most recent call last):\nValueError: invalid clustering input",
+    }
+
+    with caplog.at_level(logging.ERROR):
+        error = worker._child_error(response, "cluster")
+
+    assert isinstance(error, WorkerError)
+    assert str(error) == "说话人识别子进程异常：ValueError: invalid clustering input"
+    assert "Diarization worker cluster failed" in caplog.text
+    assert "Traceback (most recent call last):" in caplog.text
+
+
+def test_cluster_file_reads_utf8_state_log(tmp_path):
+    path = tmp_path / "speaker-features.jsonl"
+    path.write_text(json.dumps({
+        "evidence": [{"speaker_id": "speaker-a", "embedding": [1.0, 0.0], "fresh_ms": 1000}],
+        "state": {"speakers": {"speaker-a": {"name": "中文说话人"}}},
+    }, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    assert cluster_file(path)["centroids"] == [[1.0, 0.0]]
 
 
 def test_window_diagnostics_does_not_inherit_registered_identity_across_tracks(tmp_path):

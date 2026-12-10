@@ -25,9 +25,12 @@ def main():
             from .clustering import cluster_file
             models = Models(args.models, args.segmentation_dir, args.threads, args.batch_size)
             send({"ready": True, "model_tag": models.tag})
-        except Exception:
+        except Exception as exc:
+            trace = traceback.format_exc()
             traceback.print_exc()
-            send({"ready": False})
+            send({"ready": False, "error": "model_load_failed",
+                  "exception_type": type(exc).__name__, "exception_message": str(exc),
+                  "traceback": trace})
             return
         for line in sys.stdin:
             try:
@@ -55,7 +58,7 @@ def main():
                     if len(references) != 1 and not request.get("uri"):
                         raise ValueError("Specify the reference URI for a multi-recording RTTM")
                     hypothesis = Annotation(uri=uri)
-                    with open(request["timeline"]) as source:
+                    with open(request["timeline"], encoding="utf-8") as source:
                         for number, line in enumerate(source):
                             turn = json.loads(line)
                             for speaker in turn["speaker_ids"]:
@@ -66,9 +69,11 @@ def main():
                 else:
                     raise ValueError("Unknown operation")
                 send({"result": result})
-            except Exception:
+            except Exception as exc:
+                trace = traceback.format_exc()
                 traceback.print_exc()
-                send({"error": "inference_failed"})
+                send({"error": "inference_failed", "exception_type": type(exc).__name__,
+                      "exception_message": str(exc), "traceback": trace})
 
 
 if __name__ == "__main__":

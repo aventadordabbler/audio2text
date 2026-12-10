@@ -26,7 +26,7 @@ class SpeakerState:
             "model_tag": None, "processed": 0, "speakers": {}, "tracks": {}, "turns": [], "offset": 0,
         }
         try:
-            self.value = json.loads(self.path.read_text())
+            self.value = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.value = empty
         if self.log.exists() and self.value["offset"] > self.log.stat().st_size:

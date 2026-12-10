@@ -38,6 +38,15 @@ class ModelWorker:
         async for line in self.process.stderr:
             logger.debug("Diarization worker: %s", line.decode(errors="replace").rstrip())
 
+    def _child_error(self, response, operation):
+        exception_type = response.get("exception_type") or "ChildProcessError"
+        exception_message = response.get("exception_message") or response.get("error") or "未知子进程错误"
+        trace = response.get("traceback", "").rstrip()
+        detail = f"{exception_type}: {exception_message}"
+        logger.error("Diarization worker %s failed: %s%s", operation, detail,
+                     f"\n{trace}" if trace else "")
+        return WorkerError(f"说话人识别子进程异常：{detail}")
+
     async def _start(self):
         if error := self.readiness():
             raise WorkerError(error)
@@ -59,6 +68,8 @@ class ModelWorker:
         line = await self.process.stdout.readline()
         ready = json.loads(line) if line else {}
         if not ready.get("ready"):
+            if ready.get("exception_type") or ready.get("exception_message"):
+                raise self._child_error(ready, "startup")
             raise WorkerError("说话人识别模型加载失败，请检查模型与工作进程日志。")
         self.model_tag = ready["model_tag"]
 
@@ -74,6 +85,8 @@ class ModelWorker:
                     line = await self.process.stdout.readline()
                     result = json.loads(line) if line else {}
                     if "result" not in result:
+                        if result.get("exception_type") or result.get("exception_message"):
+                            raise self._child_error(result, payload.get("type", "request"))
                         raise WorkerError("说话人识别未完成，可在会议结束后重试校正。")
                     return result["result"]
             except asyncio.CancelledError:

@@ -70,11 +70,11 @@ def global_timeline(directory, centers, state):
     path = directory / "speaker-timeline.jsonl"
     temporary = path.with_suffix(".tmp")
     pending, aliases = [], {}
-    with temporary.open("w") as output:
+    with temporary.open("w", encoding="utf-8") as output:
         def write(turn):
             output.write(json.dumps(turn, ensure_ascii=False, separators=(",", ":")) + "\n")
 
-        with state.log.open() as source:
+        with state.log.open(encoding="utf-8") as source:
             for line in source:
                 entry = json.loads(line)
                 boundary = entry["start"] / 16
@@ -183,7 +183,7 @@ def _inherit_adjacent_identities(segments):
 def label_document(directory, document, processed_ms):
     # One chronological pass; no full-meeting pairwise matrix or audio buffer.
     labeled = []
-    with (directory / "speaker-timeline.jsonl").open() as source:
+    with (directory / "speaker-timeline.jsonl").open(encoding="utf-8") as source:
         cursor, relevant = None, []
         for segment in document["segments"]:
             relevant = [t for t in relevant if t["end_ms"] > segment["start_ms"]]
@@ -227,7 +227,7 @@ class SegmentCorrector:
         self.decoder_factory = decoder_factory
         self.decoder = None
         self.cache_path = directory / "speaker-corrections.json"
-        self.cache = json.loads(self.cache_path.read_text()) if self.cache_path.exists() else {}
+        self.cache = json.loads(self.cache_path.read_text(encoding="utf-8")) if self.cache_path.exists() else {}
 
     async def split(self, segment):
         ranges = split_ranges(segment)
