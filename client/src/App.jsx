@@ -1799,7 +1799,14 @@ export function App() {
               <span>生成范围</span>
               <Select value={minutesGenerationMode} onValueChange={setMinutesGenerationMode}>
                 <SelectTrigger aria-label="生成范围"><SelectValue /></SelectTrigger>
-                <SelectContent>
+                <SelectContent
+                  position="popper"
+                  side="bottom"
+                  align="start"
+                  sideOffset={4}
+                  avoidCollisions={false}
+                  className="meeting-filter-menu"
+                >
                   <SelectItem value="default">默认范围（完整会议转写）</SelectItem>
                   <SelectItem value="custom">自定义时间段</SelectItem>
                 </SelectContent>
@@ -1812,8 +1819,17 @@ export function App() {
                   <label className="form-field">
                     <span>开始时间</span>
                     <Select value={minutesStartSegmentId} onValueChange={setMinutesStartSegmentId}>
-                      <SelectTrigger aria-label="开始时间"><SelectValue placeholder="选择开始时间" /></SelectTrigger>
-                      <SelectContent>
+                      <SelectTrigger className="minutes-segment-trigger" aria-label="开始时间">
+                        <SelectValue placeholder="选择开始时间" />
+                      </SelectTrigger>
+                      <SelectContent
+                        position="popper"
+                        side="bottom"
+                        align="start"
+                        sideOffset={4}
+                        avoidCollisions={false}
+                        className="meeting-filter-menu minutes-segment-menu"
+                      >
                         {session.segments.map((segment) => (
                           <SelectItem key={segment.segment_id} value={String(segment.segment_id)}>
                             {formatElapsed(segment.start_ms)} · {compactText(segment.text, 80)}
@@ -1825,8 +1841,17 @@ export function App() {
                   <label className="form-field">
                     <span>结束时间</span>
                     <Select value={minutesEndSegmentId} onValueChange={setMinutesEndSegmentId}>
-                      <SelectTrigger aria-label="结束时间"><SelectValue placeholder="选择结束时间" /></SelectTrigger>
-                      <SelectContent>
+                      <SelectTrigger className="minutes-segment-trigger" aria-label="结束时间">
+                        <SelectValue placeholder="选择结束时间" />
+                      </SelectTrigger>
+                      <SelectContent
+                        position="popper"
+                        side="bottom"
+                        align="start"
+                        sideOffset={4}
+                        avoidCollisions={false}
+                        className="meeting-filter-menu minutes-segment-menu"
+                      >
                         {session.segments.map((segment) => (
                           <SelectItem key={segment.segment_id} value={String(segment.segment_id)}>
                             {formatElapsed(segment.start_ms)} · {compactText(segment.text, 80)}

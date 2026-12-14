@@ -845,6 +845,30 @@ input {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.minutes-segment-trigger {
+  max-width: 320px;
+}
+.minutes-segment-menu {
+  width: 360px;
+  min-width: 360px;
+  max-width: calc(100vw - 32px);
+  height: 200px;
+  overflow: hidden;
+}
+.minutes-segment-trigger [data-slot="select-value"],
+.minutes-segment-menu [data-slot="select-item"] > span:last-child {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 420px) {
+  .minutes-segment-menu {
+    width: calc(100vw - 32px);
+    min-width: calc(100vw - 32px);
+  }
+}
 .filter-actions {
   display: flex;
   align-items: flex-end;

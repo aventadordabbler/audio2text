@@ -261,11 +261,18 @@ export const MeetingMinutes = memo(function MeetingMinutes({
           <DialogDescription>选择纪要覆盖范围。自定义范围从转写片段的时间中选择。</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
-          <label className="grid gap-1.5">
+          <label className="filter-field">
             <span className="text-sm font-medium">生成范围</span>
             <Select value={generationMode} onValueChange={(value) => setGenerationMode(value as "default" | "custom")}>
-              <SelectTrigger className="w-full" aria-label="生成范围"><SelectValue /></SelectTrigger>
-              <SelectContent>
+              <SelectTrigger aria-label="生成范围"><SelectValue /></SelectTrigger>
+              <SelectContent
+                position="popper"
+                side="bottom"
+                align="start"
+                sideOffset={4}
+                avoidCollisions={false}
+                className="meeting-filter-menu"
+              >
                 <SelectItem value="default">默认范围（完整会议转写）</SelectItem>
                 <SelectItem value="custom">自定义时间段</SelectItem>
               </SelectContent>
@@ -307,11 +314,20 @@ function SegmentSelect({
   onChange: (value: string) => void
 }) {
   return (
-    <label className="grid gap-1.5">
+    <label className="filter-field">
       <span className="text-sm font-medium">{label}</span>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="w-full" aria-label={label}><SelectValue placeholder={`选择${label}`} /></SelectTrigger>
-        <SelectContent>
+        <SelectTrigger className="minutes-segment-trigger" aria-label={label}>
+          <SelectValue placeholder={`选择${label}`} />
+        </SelectTrigger>
+        <SelectContent
+          position="popper"
+          side="bottom"
+          align="start"
+          sideOffset={4}
+          avoidCollisions={false}
+          className="meeting-filter-menu minutes-segment-menu"
+        >
           {segments.map((segment) => (
             <SelectItem key={segment.segment_id} value={String(segment.segment_id)}>
               {formatDuration(segment.start_ms / 1000)} · {segment.text.slice(0, 80)}

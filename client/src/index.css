@@ -2462,6 +2462,7 @@ button:disabled {
 .meeting-filters [data-slot="input"],
 .meeting-filters [data-slot="select-trigger"],
 .management-dialog [data-slot="select-trigger"],
+.minutes-generation-dialog [data-slot="select-trigger"],
 .meeting-filters > [data-slot="button"] {
   width: 100%;
   min-width: 0;
@@ -2491,6 +2492,30 @@ button:disabled {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.minutes-segment-trigger {
+  max-width: 320px;
+}
+.minutes-segment-menu {
+  width: 360px;
+  min-width: 360px;
+  max-width: calc(100vw - 32px);
+  height: 200px;
+  overflow: hidden;
+}
+.minutes-segment-trigger [data-slot="select-value"],
+.minutes-segment-menu [data-slot="select-item"] > span:last-child {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 420px) {
+  .minutes-segment-menu {
+    width: calc(100vw - 32px);
+    min-width: calc(100vw - 32px);
+  }
 }
 .management-page .history-table-card {
   min-height: 230px;
