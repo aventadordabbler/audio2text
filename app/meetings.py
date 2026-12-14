@@ -78,10 +78,6 @@ class MeetingStore:
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
                 )
             """)
-            now = _timestamp()
-            db.execute("""INSERT OR IGNORE INTO minutes_formats
-                (id, name, prompt, is_default, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)""",
-                (DEFAULT_MINUTES_FORMAT_ID, DEFAULT_MINUTES_FORMAT_NAME, DEFAULT_MINUTES_PROMPT, now, now))
             db.execute("""
                 CREATE TABLE IF NOT EXISTS meetings (
                     id TEXT PRIMARY KEY, title TEXT NOT NULL, language TEXT,
@@ -170,6 +166,12 @@ class MeetingStore:
         if not isinstance(configured_key_speakers, list):
             configured_key_speakers = []
         result["key_speakers"] = configured_key_speakers
+        if result.get("minutes_format_id") in {None, DEFAULT_MINUTES_FORMAT_ID}:
+            result.update(
+                minutes_format_id=DEFAULT_MINUTES_FORMAT_ID,
+                minutes_format_name=DEFAULT_MINUTES_FORMAT_NAME,
+                minutes_format_prompt=DEFAULT_MINUTES_PROMPT,
+            )
         imported = {key.removeprefix("import_"): result.pop(key)
                     for key in tuple(result) if key.startswith("import_")}
         result["source"] = "wav" if imported.get("status") else "recording"
@@ -283,8 +285,11 @@ class MeetingStore:
             if department_id and not db.execute("SELECT 1 FROM departments WHERE id = ?", (department_id,)).fetchone():
                 raise MeetingError("部门不存在，请重新选择", 422)
             minutes_format_id = minutes_format_id or DEFAULT_MINUTES_FORMAT_ID
-            if not db.execute("SELECT 1 FROM minutes_formats WHERE id = ?", (minutes_format_id,)).fetchone():
+            if minutes_format_id != DEFAULT_MINUTES_FORMAT_ID and not db.execute(
+                "SELECT 1 FROM minutes_formats WHERE id = ?", (minutes_format_id,)
+            ).fetchone():
                 raise MeetingError("纪要格式不存在，请重新选择", 422)
+            stored_minutes_format_id = None if minutes_format_id == DEFAULT_MINUTES_FORMAT_ID else minutes_format_id
             key_speakers = self._resolve_key_speakers(db, key_speaker_ids or [], user_id, department_id)
             audio = read_audio_summary(imported_audio) if imported_audio else None
             directory = self.directory(meeting_id)
@@ -299,7 +304,7 @@ class MeetingStore:
                     """INSERT INTO meetings (id, title, language, status, text_path, created_at, updated_at,
                        department_id, minutes_format_id, key_speakers, meeting_level, ended_at, duration_seconds, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (meeting_id, title.strip(), language or None, "ended" if audio or import_pending else "created", text_path,
-                     now, now, department_id, minutes_format_id, key_speakers, meeting_level,
+                     now, now, department_id, stored_minutes_format_id, key_speakers, meeting_level,
                      now if audio or import_pending else None, audio.duration_seconds if audio else 0, user_id),
                 )
                 if audio:
@@ -428,11 +433,27 @@ class MeetingStore:
                 FROM minutes_formats LEFT JOIN meetings ON meetings.minutes_format_id = minutes_formats.id
                 GROUP BY minutes_formats.id ORDER BY minutes_formats.is_default DESC, minutes_formats.updated_at DESC
             """)]
+            default_meeting_count = db.execute(
+                "SELECT COUNT(*) FROM meetings WHERE minutes_format_id IS NULL OR minutes_format_id = ?",
+                (DEFAULT_MINUTES_FORMAT_ID,),
+            ).fetchone()[0]
+        rows = [row for row in rows if row["id"] != DEFAULT_MINUTES_FORMAT_ID]
+        rows.insert(0, {
+            "id": DEFAULT_MINUTES_FORMAT_ID,
+            "name": DEFAULT_MINUTES_FORMAT_NAME,
+            "prompt": DEFAULT_MINUTES_PROMPT,
+            "is_default": True,
+            "created_at": None,
+            "updated_at": None,
+            "meeting_count": default_meeting_count,
+        })
         for row in rows:
             row["is_default"] = bool(row["is_default"])
         return rows
 
     def save_minutes_format(self, name: str, prompt: str, format_id: str | None = None) -> dict[str, Any]:
+        if format_id == DEFAULT_MINUTES_FORMAT_ID:
+            raise MeetingError("通用会议格式由系统内置，不能修改")
         name, prompt = name.strip(), prompt.strip()
         if not name or len(name) > 60:
             raise MeetingError("纪要格式名称须为 1–60 个字符", 422)
@@ -458,6 +479,8 @@ class MeetingStore:
             return row
 
     def delete_minutes_format(self, format_id: str) -> None:
+        if format_id == DEFAULT_MINUTES_FORMAT_ID:
+            raise MeetingError("通用会议格式由系统内置，不能删除")
         with self._connection() as db:
             row = db.execute("SELECT is_default FROM minutes_formats WHERE id = ?", (format_id,)).fetchone()
             if row is None:
