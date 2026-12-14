@@ -33,7 +33,9 @@ export class PcmRecorder {
   static async create(onAudio: (bytes: ArrayBuffer) => void, onError: (error: Error) => void) {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined")
       throw new Error("当前环境无法录音，请使用支持 AudioWorklet 的浏览器，并通过 HTTPS 或 localhost 访问。")
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true },
+    })
     let context: AudioContext | undefined
     try {
       try { context = new AudioContext({ sampleRate: 16000 }) }
