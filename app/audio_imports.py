@@ -20,6 +20,7 @@ from .audio import SpeechSession
 from .meetings import MeetingError
 from .qwen_streaming import ASRError, RemoteDecoder
 from .recordings import AudioArchive, SAMPLE_RATE, read_audio
+from .wpe import BLOCK_SAMPLES, CONTEXT_SAMPLES, dereverberate
 
 logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
@@ -408,11 +409,27 @@ class AudioImportService:
                         meeting_id,
                         processed_samples=min(job["total_samples"], round(event["end_ms"] * 16)),
                     )
-            while cursor < job["total_samples"]:
-                end = min(cursor + SAMPLE_RATE, job["total_samples"])
-                audio = await _disk(read_audio, directory, cursor, end)
-                await save(await session.feed_samples(audio))
-                cursor = end
+            block_start = (cursor // BLOCK_SAMPLES) * BLOCK_SAMPLES
+            while block_start < job["total_samples"]:
+                block_end = min(block_start + BLOCK_SAMPLES, job["total_samples"])
+                if block_end <= cursor:
+                    block_start = block_end
+                    continue
+                read_start = max(0, block_start - CONTEXT_SAMPLES)
+                read_end = min(job["total_samples"], block_end + CONTEXT_SAMPLES)
+                raw_audio = await _disk(read_audio, directory, read_start, read_end)
+                audio = await _disk(dereverberate, raw_audio)
+                offset = block_start - read_start
+                block_audio = audio[offset:offset + block_end - block_start]
+                segment_start = max(cursor, block_start)
+                while segment_start < block_end:
+                    end = min(segment_start + SAMPLE_RATE, block_end)
+                    chunk_start = segment_start - block_start
+                    chunk_end = end - block_start
+                    await save(await session.feed_samples(block_audio[chunk_start:chunk_end]))
+                    segment_start = end
+                    cursor = end
+                block_start = block_end
             await save(await session.flush())
             await self._update(meeting_id, processed_samples=job["total_samples"])
         finally:

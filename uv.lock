@@ -175,6 +175,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "funasr" },
     { name = "huggingface-hub" },
+    { name = "nara-wpe" },
     { name = "numpy" },
     { name = "openai" },
     { name = "pyannote-audio" },
@@ -208,6 +209,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0,<1.0.0" },
     { name = "funasr", specifier = "==1.3.1" },
     { name = "huggingface-hub", specifier = "==0.36.2" },
+    { name = "nara-wpe", specifier = "==0.0.11" },
     { name = "numpy", specifier = "==1.26.4" },
     { name = "openai", specifier = ">=2.0.0,<3.0.0" },
     { name = "pyannote-audio", specifier = "==3.4.0" },
@@ -241,6 +243,24 @@ source = { registry = "https://mirrors.aliyun.com/pypi/simple/" }
 sdist = { url = "https://mirrors.aliyun.com/pypi/packages/a1/4a/874ecf9b472f998130c2b5e145dcdb9f6131e84786111489103b66772143/audioread-3.1.0.tar.gz", hash = "sha256:1c4ab2f2972764c896a8ac61ac53e261c8d29f0c6ccd652f84e18f08a4cab190" }
 wheels = [
     { url = "https://mirrors.aliyun.com/pypi/packages/7e/16/fbe8e1e185a45042f7cd3a282def5bb8d95bb69ab9e9ef6a5368aa17e426/audioread-3.1.0-py3-none-any.whl", hash = "sha256:b30d1df6c5d3de5dcef0fb0e256f6ea17bdcf5f979408df0297d8a408e2971b4" },
+]
+
+[[package]]
+name = "bottleneck"
+version = "1.6.0"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple/" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/14/d8/6d641573e210768816023a64966d66463f2ce9fc9945fa03290c8a18f87c/bottleneck-1.6.0.tar.gz", hash = "sha256:028d46ee4b025ad9ab4d79924113816f825f62b17b87c9e1d0d8ce144a4a0e31" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/8d/72/7e3593a2a3dd69ec831a9981a7b1443647acb66a5aec34c1620a5f7f8498/bottleneck-1.6.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:3bb16a16a86a655fdbb34df672109a8a227bb5f9c9cf5bb8ae400a639bc52fa3" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/b5/d4/e7bbea08f4c0f0bab819d38c1a613da5f194fba7b19aae3e2b3a27e78886/bottleneck-1.6.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:0fbf5d0787af9aee6cef4db9cdd14975ce24bd02e0cc30155a51411ebe2ff35f" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/fe/80/a6da430e3b1a12fd85f9fe90d3ad8fe9a527ecb046644c37b4b3f4baacfc/bottleneck-1.6.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:d08966f4a22384862258940346a72087a6f7cebb19038fbf3a3f6690ee7fd39f" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/30/11/abd30a49f3251f4538430e5f876df96f2b39dabf49e05c5836820d2c31fe/bottleneck-1.6.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:604f0b898b43b7bc631c564630e936a8759d2d952641c8b02f71e31dbcd9deaa" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/1d/ac/1c0e09d8d92b9951f675bd42463ce76c3c3657b31c5bf53ca1f6dd9eccff/bottleneck-1.6.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:d33720bad761e642abc18eda5f188ff2841191c9f63f9d0c052245decc0faeb9" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/fb/ea/382c572ae3057ba885d484726bb63629d1f63abedf91c6cd23974eb35a9b/bottleneck-1.6.0-cp312-cp312-win32.whl", hash = "sha256:a1e5907ec2714efbe7075d9207b58c22ab6984a59102e4ecd78dced80dab8374" },
+    { url = "https://mirrors.aliyun.com/pypi/packages/48/ad/d71da675eef85ac153eef5111ca0caa924548c9591da00939bcabba8de8e/bottleneck-1.6.0-cp312-cp312-win_amd64.whl", hash = "sha256:81e3822499f057a917b7d3972ebc631ac63c6bbcc79ad3542a66c4c40634e3a6" },
 ]
 
 [[package]]
@@ -1149,6 +1169,22 @@ wheels = [
     { url = "https://mirrors.aliyun.com/pypi/packages/29/00/1952f9f282aa71e7c3db3a6b47afb689d0ddf283dbded7e6326a91d421c9/multidict-6.8.0-cp312-cp312-win_amd64.whl", hash = "sha256:7d26dc8f070c0ec5579e987fa615ffd6883086106eefdff9e10d160fc5630630" },
     { url = "https://mirrors.aliyun.com/pypi/packages/49/b5/c9d57dbafe25b8f3460ce2961c968539a81ff7a70160c44dcfd4255cbcd1/multidict-6.8.0-cp312-cp312-win_arm64.whl", hash = "sha256:e6ec7d37841609a691b96a10b4fde386c7cd93ebbb939f59c9f23325ee788395" },
     { url = "https://mirrors.aliyun.com/pypi/packages/b1/ee/be4e1a4b7a2b27f4fb6936510d4bebcb41b0562c946930ad26916e069cf9/multidict-6.8.0-py3-none-any.whl", hash = "sha256:75daa15ca16d6285eb2e104b2f05ee6f8d9836c68da3ce5c85f615a0450eed0e" },
+]
+
+[[package]]
+name = "nara-wpe"
+version = "0.0.11"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple/" }
+dependencies = [
+    { name = "bottleneck" },
+    { name = "click" },
+    { name = "numpy" },
+    { name = "soundfile" },
+    { name = "tqdm" },
+]
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/50/9c/effbaffa119c453005a79ffaf4d4a4b78735da568ec74da1ad5894c131e1/nara_wpe-0.0.11.tar.gz", hash = "sha256:e0321457319e01bc4967da8df1223056b0de5c467a212d4e1802f4abf1153a10" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/4a/d0/ae3750a1cd1c283f69b05ca819659dc8be4c44ae340998229aeb0f2f246a/nara_wpe-0.0.11-py3-none-any.whl", hash = "sha256:ce5f51478da5fa87925c85b8f5fecc784d2b4775488ada64e7b36099d3438711" },
 ]
 
 [[package]]

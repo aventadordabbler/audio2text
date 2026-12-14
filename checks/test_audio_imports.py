@@ -18,6 +18,7 @@ from app.main import create_app
 from app.minutes import MinutesGenerationError
 from app.model_configs import ModelConfigInput
 from app.system_settings import SYSTEM_SETTING_DEFAULTS
+from app.wpe import dereverberate
 
 
 def wav_bytes(seconds=3.25, rate=44100, channels=2):
@@ -776,3 +777,25 @@ async def test_client_cancellation_during_publication_still_schedules_meeting(tm
         finally:
             release.set()
             await upload.close()
+
+
+def test_wpe_dereverberation_preserves_audio_shape_and_finite_values():
+    samples = np.random.default_rng(7).normal(0, 0.02, 16000 * 2).astype(np.float32)
+
+    output = dereverberate(samples)
+
+    assert output.shape == samples.shape
+    assert output.dtype == np.float32
+    assert np.isfinite(output).all()
+    assert np.max(np.abs(output)) <= 1
+
+
+def test_wpe_dereverberation_does_not_erase_stationary_audio():
+    time = np.arange(16000 * 2, dtype=np.float32) / 16000
+    samples = (0.25 * np.sin(2 * np.pi * 440 * time)).astype(np.float32)
+
+    output = dereverberate(samples)
+
+    input_rms = np.sqrt(np.mean(samples * samples))
+    output_rms = np.sqrt(np.mean(output * output))
+    assert output_rms >= input_rms * 0.2
