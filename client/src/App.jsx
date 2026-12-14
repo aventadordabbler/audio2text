@@ -53,6 +53,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DesktopStore } from "@/services/desktop-store.js";
 import { MeetingRecorder } from "@/services/meeting-recorder.js";
@@ -210,6 +217,11 @@ export function App() {
   const [exportingText, setExportingText] = useState(false);
   const [exportingMinutes, setExportingMinutes] = useState(false);
   const [minutesExportOpen, setMinutesExportOpen] = useState(false);
+  const [minutesGenerationOpen, setMinutesGenerationOpen] = useState(false);
+  const [minutesGenerationMode, setMinutesGenerationMode] = useState("default");
+  const [minutesStartSegmentId, setMinutesStartSegmentId] = useState("");
+  const [minutesEndSegmentId, setMinutesEndSegmentId] = useState("");
+  const [minutesGenerationError, setMinutesGenerationError] = useState("");
   const [exportingStageSummaries, setExportingStageSummaries] = useState(false);
   const [exportSuccessMessage, setExportSuccessMessage] = useState("");
   const [startedAtMs, setStartedAtMs] = useState(0);
@@ -767,6 +779,14 @@ export function App() {
           updatedAt: Date.now(),
         };
       }
+      if (meeting?.id === sessionRef.current.remoteMeetingId) {
+        const next = sessionFromMeeting(
+          meeting,
+          event.baseUrl || sessionRef.current.remoteBaseUrl,
+          sessionRef.current,
+        );
+        void updateSession(next);
+      }
       return;
     }
 
@@ -988,7 +1008,7 @@ export function App() {
       setActiveFocusTab(currentSession.transcript.length ? "minutes" : "transcript");
       setStatusLine(
         currentSession.transcript.length
-          ? "会议已结束，后台将校正说话人并生成会议纪要"
+          ? "会议已结束，后台将校正说话人，可在会议纪要页手动生成"
           : "会议已结束，本次未检测到语音",
       );
       void reloadSessions();
@@ -1064,21 +1084,60 @@ export function App() {
     }
   }
 
-  async function generateReport() {
+  function openMinutesGeneration() {
+    const target = sessionRef.current;
+    const segments = target?.segments || [];
+    setMinutesGenerationMode("default");
+    setMinutesStartSegmentId(segments[0] ? String(segments[0].segment_id) : "");
+    setMinutesEndSegmentId(segments.length ? String(segments[segments.length - 1].segment_id) : "");
+    setMinutesGenerationError("");
+    setMinutesGenerationOpen(true);
+  }
+
+  function submitMinutesGeneration() {
+    const target = sessionRef.current;
+    const segments = target?.segments || [];
+    if (minutesGenerationMode === "custom") {
+      const startIndex = segments.findIndex((segment) => String(segment.segment_id) === minutesStartSegmentId);
+      const endIndex = segments.findIndex((segment) => String(segment.segment_id) === minutesEndSegmentId);
+      if (!segments.length || startIndex < 0 || endIndex < 0) {
+        setMinutesGenerationError("请选择开始和结束转写片段");
+        return;
+      }
+      if (startIndex > endIndex) {
+        setMinutesGenerationError("结束片段必须晚于开始片段");
+        return;
+      }
+    }
+    setMinutesGenerationError("");
+    const options = minutesGenerationMode === "custom"
+      ? {
+          mode: minutesGenerationMode,
+          start_segment_id: Number(minutesStartSegmentId),
+          end_segment_id: Number(minutesEndSegmentId),
+        }
+      : { mode: minutesGenerationMode };
+    void generateReport(options);
+  }
+
+  async function generateReport(options = {}) {
     const target = sessionRef.current;
     if (!meetingApi || !target?.remoteMeetingId || reportTask.running) return;
+    setMinutesGenerationError("");
     setReportTask({ running: true, text: "正在提交纪要任务" });
     try {
       if (target.source === "wav") {
-        const minutes = await meetingApi.generateMinutes(target.remoteMeetingId);
+        const minutes = await meetingApi.generateMinutes(target.remoteMeetingId, options);
         await updateSession(sessionWithMinutes(target, minutes));
       } else {
         if (recorder.meeting?.id !== target.remoteMeetingId) throw new Error("正在连接会议，请稍后重试");
-        await recorder.generateMinutes();
+        await recorder.generateMinutes(options);
       }
       refreshCatalog();
       setStatusLine("纪要任务已提交到服务端");
+      setMinutesGenerationOpen(false);
     } catch (error) {
+      setMinutesGenerationError(error.message || String(error));
       setStatusLine(`生成会议纪要失败：${error.message}`);
     } finally {
       setReportTask({ running: false, text: "" });
@@ -1428,14 +1487,24 @@ export function App() {
         },
         {
           key: "minutes",
-          label: imported && importJob?.stage !== "summarizing" && importPending ? "等待纪要" : summaryBusy
-            ? "纪要生成中"
-            : session.minutes
-              ? "纪要已保存"
-              : session.remoteStatus === "ended"
-                ? "等待纪要"
-                : "会后生成",
-          tone: imported && importJob?.stage !== "summarizing" && importPending ? "neutral" : summaryBusy ? "active" : session.minutes ? "ready" : "neutral",
+          label: imported
+            ? importJob?.status === "ready"
+              ? summaryBusy
+                ? "纪要生成中"
+                : session.minutes
+                  ? "纪要已保存"
+                  : "等待纪要"
+              : importJob?.stage === "summarizing"
+                ? importStatusLabel(importJob)
+                : "等待纪要"
+            : summaryBusy
+              ? "纪要生成中"
+              : session.minutes
+                ? "纪要已保存"
+                : session.remoteStatus === "ended"
+                  ? "等待纪要"
+                  : "会后生成",
+          tone: summaryBusy ? "active" : session.minutes ? "ready" : "neutral",
         },
       ]
     : [];
@@ -1712,6 +1781,76 @@ export function App() {
               Word 文档（.docx）
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={minutesGenerationOpen}
+        onOpenChange={(open) => {
+          if (!reportTask.running) setMinutesGenerationOpen(open);
+        }}
+      >
+        <DialogContent className="minutes-generation-dialog">
+          <DialogHeader>
+            <DialogTitle>生成会议纪要</DialogTitle>
+            <DialogDescription>选择纪要覆盖范围。自定义范围从转写片段的时间中选择。</DialogDescription>
+          </DialogHeader>
+          <div className="management-form">
+            <label className="form-field">
+              <span>生成范围</span>
+              <Select value={minutesGenerationMode} onValueChange={setMinutesGenerationMode}>
+                <SelectTrigger aria-label="生成范围"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="default">默认范围（完整会议转写）</SelectItem>
+                  <SelectItem value="custom">自定义时间段</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+            {minutesGenerationMode === "custom" && (
+              session?.segments?.length ? (
+                <div className="minutes-generation-range">
+                  <p className="management-help">请选择转写内容中的开始和结束时间，系统会包含两段之间的全部转写。</p>
+                  <label className="form-field">
+                    <span>开始时间</span>
+                    <Select value={minutesStartSegmentId} onValueChange={setMinutesStartSegmentId}>
+                      <SelectTrigger aria-label="开始时间"><SelectValue placeholder="选择开始时间" /></SelectTrigger>
+                      <SelectContent>
+                        {session.segments.map((segment) => (
+                          <SelectItem key={segment.segment_id} value={String(segment.segment_id)}>
+                            {formatElapsed(segment.start_ms)} · {compactText(segment.text, 80)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                  <label className="form-field">
+                    <span>结束时间</span>
+                    <Select value={minutesEndSegmentId} onValueChange={setMinutesEndSegmentId}>
+                      <SelectTrigger aria-label="结束时间"><SelectValue placeholder="选择结束时间" /></SelectTrigger>
+                      <SelectContent>
+                        {session.segments.map((segment) => (
+                          <SelectItem key={segment.segment_id} value={String(segment.segment_id)}>
+                            {formatElapsed(segment.start_ms)} · {compactText(segment.text, 80)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                </div>
+              ) : <p className="management-help">当前转写没有可选的时间片段，无法使用自定义时间段。</p>
+            )}
+            {minutesGenerationError && <p className="management-error" role="alert">{minutesGenerationError}</p>}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setMinutesGenerationOpen(false)} disabled={reportTask.running}>取消</Button>
+            <Button
+              type="button"
+              onClick={submitMinutesGeneration}
+              disabled={reportTask.running || (minutesGenerationMode === "custom" && (!session?.segments?.length || !minutesStartSegmentId || !minutesEndSegmentId))}
+            >
+              {reportTask.running && <LoaderCircle size={14} className="animate-spin" />}
+              生成纪要
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       <div className="app-layout">
@@ -2048,11 +2187,11 @@ export function App() {
                                 : "让会议有清晰的下一步"
                             }
                             description={
-                              importPending ? (importJob.status === "failed" ? "请点击音频卡片中的重试处理，已保存的内容会保留。" : "后台处理完成后将自动展示会议纪要。") : correcting
-                                ? "校正完成后将生成会议纪要。"
+                              importPending ? (importJob.status === "failed" ? "请点击音频卡片中的重试处理，已保存的内容会保留。" : "后台处理完成后可手动生成会议纪要。") : correcting
+                                ? "校正完成后可手动生成会议纪要。"
                                 : summaryBusy
                                 ? "正在提炼核心结论、决策与待办，请稍候。"
-                                : "结束会议后，将完整转写整理为核心结论、决策、待办和下一步安排。"
+                                : "点击生成后可选择完整转写或自定义时间段。"
                             }
                           />
                         )}
@@ -2068,7 +2207,7 @@ export function App() {
                                 session?.remoteStatus !== "ended" ||
                                 !transcripts.length
                               }
-                              onClick={() => generateReport()}
+                              onClick={openMinutesGeneration}
                             >
                               {summaryBusy ? (
                                 <LoaderCircle

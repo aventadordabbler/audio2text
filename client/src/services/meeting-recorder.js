@@ -125,10 +125,10 @@ export class MeetingRecorder {
     return meeting;
   }
 
-  async generateMinutes() {
+  async generateMinutes(options = {}) {
     const version = ++this.minutesVersion;
     const api = this.api, id = this.meeting?.id;
-    const minutes = await api.generateMinutes(id);
+    const minutes = await api.generateMinutes(id, options);
     if (version === this.minutesVersion && api === this.api && this.meeting?.id === id)
       this.emitEvent({ type: "minutes", minutes });
   }

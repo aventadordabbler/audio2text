@@ -150,14 +150,15 @@ Qwen 模式在窗口内继续使用前缀回退；文件转写模式对相邻窗
 | `POST /api/meetings/import` | `multipart/form-data`：`file`（WAV/MP3）、`title`，可选 `language`、`department_id`；校验和音频归档完成后返回 `202` 和会议记录 |
 | `GET /api/meetings/{id}` | 查看转写及 `import_job` 的阶段、状态、错误和采样进度 |
 | `POST /api/meetings/{id}/import/retry` | 重试失败任务，返回 `202`，沿用同一会议和已保存内容 |
-| `GET /api/meetings/{id}/minutes` | 查看自动生成的会议纪要 |
+| `GET /api/meetings/{id}/minutes` | 查看会议纪要状态和已保存内容 |
+| `POST /api/meetings/{id}/minutes` | 在会议纪要页手动生成，支持完整转写或选择转写片段范围 |
 | `GET /api/meetings/{id}/download` | 导出已保存的转写正文 TXT |
 
-导入会议的 `source=wav`、会议状态为 `ended`；独立的 `import_job.status` 表示 `queued/running/ready/failed`，`stage` 依次为 `transcribing/diarizing/summarizing`。录音创建的会议保持原有状态流转，`source=recording`、`import_job=null`。导入详情通过 HTTP 轮询更新，不连接录音或阶段总结 WebSocket，也不产生实时阶段总结。
+导入会议的 `source=wav`、会议状态为 `ended`；独立的 `import_job.status` 表示 `queued/running/ready/failed`，`stage` 依次为 `transcribing/diarizing/completed`。录音创建的会议保持原有状态流转，`source=recording`、`import_job=null`。导入详情通过 HTTP 轮询更新，不连接录音或阶段总结 WebSocket，也不产生实时阶段总结。导入完成后不会自动生成会议纪要。
 
-后台顺序读取音频，复用已配置的 ASR 模型适配器与纪要服务；离线说话人校正使用独立的 GPU 批处理路径，不受实时接收队列的积压限制。任务和转写检查点持久化，重启后自动续处理；多次中断后标记失败，可手动重试。ASR 失败从最后保存的句段继续，总结失败仅重试总结。处理中的导入会议暂不允许删除或手动生成纪要，上传完成后离开页面不影响后台处理。
+后台顺序读取音频，复用已配置的 ASR 模型适配器；离线说话人校正使用独立的 GPU 批处理路径，不受实时接收队列的积压限制。任务和转写检查点持久化，重启后自动续处理；多次中断后标记失败，可手动重试。处理中的导入会议暂不允许删除或手动生成纪要，上传完成后离开页面不影响后台处理。导入完成后进入会议纪要页，用户可手动选择完整转写或转写片段范围生成纪要。
 
-导入前需配置 ASR 和大语言模型。说话人模型缺失或校正失败时保留转写并继续生成纪要，页面明确显示说话人处理状态，模型就绪后可重试校正。说话人是会议内的匿名编号；重叠讲话沿用现有多说话人标注能力，不提供音源分离或实名声纹匹配。
+导入前需配置 ASR。说话人模型缺失或校正失败时保留转写，页面明确显示说话人处理状态，模型就绪后可重试校正。手动生成纪要前需配置大语言模型。说话人是会议内的匿名编号；重叠讲话沿用现有多说话人标注能力，不提供音源分离或实名声纹匹配。
 
 使用反向代理时，应同步配置上传大小和请求超时；上传请求包含音频校验和归档时间。
 

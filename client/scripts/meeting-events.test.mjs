@@ -45,7 +45,7 @@ async function start() {
   return { recorder, updates, events, previews };
 }
 
-test("ending keeps a read-only subscription through delayed correction and automatic minutes", async () => {
+test("ending keeps a read-only subscription through delayed correction and waits for manual minutes", async () => {
   const { recorder, events } = await start();
   await command(recorder, "configure", { hold: true });
   await recorder.stop();
@@ -55,11 +55,14 @@ test("ending keeps a read-only subscription through delayed correction and autom
   await until(() => events.some((e) => e.type === "minutes" && e.minutes.status === "not_started"));
   const before = (await command(recorder, "stats")).minutes_calls;
   await command(recorder, "release");
-  await until(() => events.some((e) => e.type === "minutes" && e.minutes.status === "ready"));
+  await until(() => recorder.meeting.processing.status === "ready");
   assert.equal(recorder.meeting.text, "第一位发言。\n\n第二位发言。");
   assert.equal(recorder.meeting.processing.status, "ready");
   const session = sessionFromMeeting(recorder.meeting, backend.baseUrl);
   assert.deepEqual(session.transcript.map((s) => [s.speakerLabel, s.timeLabel]), [["说话人 1", "00:01:05"], ["说话人 2", "00:01:06"]]);
+  assert.equal((await command(recorder, "stats")).minutes_calls, before);
+  await recorder.generateMinutes();
+  await until(() => events.some((e) => e.type === "minutes" && e.minutes.status === "ready"));
   assert.equal((await command(recorder, "stats")).minutes_calls, before + 1);
   await assert.rejects(recorder.sendCommand("resume"), /只能查看/);
   recorder.disconnect();
@@ -69,17 +72,22 @@ test("failed correction retries without regenerating minutes; revised content ma
   const { recorder, events } = await start();
   await command(recorder, "configure", { fail: true });
   await recorder.stop();
-  await until(() => recorder.meeting.processing.status === "failed" && events.some((e) => e.type === "minutes" && e.minutes.status === "ready"));
+  await until(() => recorder.meeting.processing.status === "failed" && events.some((e) => e.type === "minutes" && e.minutes.status === "not_started"));
   const before = (await command(recorder, "stats")).minutes_calls;
   await command(recorder, "configure", {});
   await recorder.retryDiarization();
+  await until(() => recorder.meeting.processing.status === "ready");
+  await recorder.generateMinutes();
+  await until(() => events.filter((e) => e.type === "minutes").at(-1)?.minutes.status === "ready");
+  await command(recorder, "revise", { speakers: { revised: { name: "修订后" } } });
+  await recorder.syncMinutes();
   await until(() => events.some((e) => e.type === "minutes" && e.minutes.stale));
   const stale = events.filter((e) => e.type === "minutes").at(-1).minutes;
   assert.equal(sessionWithMinutes({}, stale).minutesStale, true);
-  assert.equal((await command(recorder, "stats")).minutes_calls, before);
+  assert.equal((await command(recorder, "stats")).minutes_calls, before + 1);
   await recorder.generateMinutes();
   await until(() => events.filter((e) => e.type === "minutes").at(-1)?.minutes.status === "ready" && !events.filter((e) => e.type === "minutes").at(-1)?.minutes.stale);
-  assert.equal((await command(recorder, "stats")).minutes_calls, before + 1);
+  assert.equal((await command(recorder, "stats")).minutes_calls, before + 2);
   recorder.disconnect();
 });
 
@@ -92,7 +100,7 @@ test("speaker revisions preserve partial text; version gaps and read-only reconn
   assert.equal(previews.at(-1), "尚未定稿");
   await command(recorder, "configure", {});
   await recorder.stop();
-  await until(() => events.some((e) => e.type === "minutes" && e.minutes.status === "ready"));
+  await until(() => recorder.meeting.processing.status === "ready");
   await command(recorder, "revise", { speakers: { hidden: { name: "漏发事件" } }, publish: false });
   await command(recorder, "revise", { speakers: { latest: { name: "后续事件" } } });
   await until(() => recorder.meeting.speakers.latest);
@@ -177,6 +185,9 @@ test("desktop shows delayed correction, retry, speaker replacements and stale mi
     await delay(1300);
     assert.equal(minutesReads.length, readsWhileWaiting);
     await command(recorder, "release");
+    await page.getByRole("heading", { name: "让会议有清晰的下一步", exact: true }).waitFor();
+    await page.getByRole("button", { name: "生成纪要", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
     await page.getByRole("heading", { name: "核心结论", exact: true }).waitFor();
     await page.getByRole("tab", { name: "转写记录", exact: true }).click();
     await page.getByRole("button", { name: "重试说话人校正", exact: true }).waitFor();
@@ -189,6 +200,11 @@ test("desktop shows delayed correction, retry, speaker replacements and stale mi
       { animationName: "none", backgroundColor: "rgb(245, 158, 11)" },
     );
     const before = (await command(recorder, "stats")).minutes_calls;
+    await page.getByRole("tab", { name: "会议纪要", exact: true }).click();
+    await page.getByRole("button", { name: "生成纪要", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
+    await page.getByRole("heading", { name: "核心结论", exact: true }).waitFor();
+    await page.getByRole("tab", { name: "转写记录", exact: true }).click();
     await command(recorder, "configure", {});
     await page.getByRole("button", { name: "重试说话人校正", exact: true }).click();
     await speakerStatus.getByText("说话人校正已完成", { exact: true }).waitFor();
@@ -196,12 +212,14 @@ test("desktop shows delayed correction, retry, speaker replacements and stale mi
     assert.equal(await page.locator(".transcript-entry").count(), 2);
     assert.match(await page.getByLabel("会议转写文本").textContent(), /00:01:05/);
     assert.doesNotMatch(await page.getByLabel("会议转写文本").textContent(), /尚未校正/);
-    assert.equal((await command(recorder, "stats")).minutes_calls, before);
+    assert.equal((await command(recorder, "stats")).minutes_calls, before + 1);
     await page.getByRole("tab", { name: "会议纪要", exact: true }).click();
     await page.getByText("转写已更新，可重新生成纪要。", { exact: true }).waitFor();
     await page.getByRole("button", { name: "重新生成", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
     await page.getByText("转写已更新，可重新生成纪要。", { exact: true }).waitFor({ state: "hidden" });
     assert.match(await page.locator(".minutes-document").textContent(), /第一位发言/);
+    assert.equal((await command(recorder, "stats")).minutes_calls, before + 2);
     // Reopening the same selected meeting must reattach after releasing its socket.
     await page.getByRole("navigation", { name: "主导航", exact: true }).getByRole("button", { name: "会议管理", exact: true }).click();
     await open();

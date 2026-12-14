@@ -2943,5 +2943,7 @@ button:disabled {
 .auth-help { margin: 0; color: #737373; font-size: 12px; line-height: 1.7; }
 .export-format-dialog { width: min(420px, calc(100vw - 32px)); }
 .export-format-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.minutes-generation-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.minutes-generation-range { display: grid; gap: 16px; }
 .export-success-dialog { width: min(360px, calc(100vw - 32px)); }
 .auth-success { margin: 0; color: #15803d; font-size: 13px; }

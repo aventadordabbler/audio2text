@@ -255,7 +255,7 @@ try {
   );
   await go("会议管理");
   await api.end(meeting.id);
-  await until(async () => (await api.minutes(meeting.id)).status === "ready");
+  await until(async () => (await api.minutes(meeting.id)).status === "not_started");
   const minutesBefore = await api.minutes(meeting.id);
   const readRequests = [];
   const onRequest = (request) => {
@@ -280,6 +280,8 @@ try {
     minutesBefore.updated_at,
   );
   await page.getByRole("tab", { name: "会议纪要", exact: true }).click();
+  await page.getByRole("button", { name: "生成纪要", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
   await page.getByRole("heading", { name: "核心结论", exact: true }).waitFor();
   assert.equal(await page.locator(".minutes-document table").count(), 1);
   await screenshot("electron-main.png");

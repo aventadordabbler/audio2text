@@ -128,7 +128,7 @@ export function CreateMeetingDialog({
           <DialogHeader>
             <DialogTitle>新建会议</DialogTitle>
             <DialogDescription>
-              选择实时录音或导入已有 WAV/MP3，自动整理会议内容。
+              选择实时录音或导入已有 WAV/MP3，后台完成转写和说话人处理。
             </DialogDescription>
           </DialogHeader>
           <Label className="form-field">
@@ -177,7 +177,7 @@ export function CreateMeetingDialog({
                   </SelectContent>
                 </Select>
               </Label>
-              <p className="management-help">创建后会在后台上传、转写、标注说话人并生成纪要，可直接离开此页面。</p>
+              <p className="management-help">创建后会在后台上传、转写并标注说话人，完成后可在会议纪要页手动生成。</p>
             </>
           )}
           <Label className="form-field">

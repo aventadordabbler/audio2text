@@ -198,6 +198,15 @@ async def settled(client, meeting_id):
             await asyncio.sleep(0.02)
 
 
+async def minutes_settled(client, meeting_id):
+    async with asyncio.timeout(10):
+        while True:
+            result = (await client.get(f"/api/meetings/{meeting_id}/minutes")).json()
+            if result["status"] in {"not_started", "ready", "failed"}:
+                return result
+            await asyncio.sleep(0.02)
+
+
 async def stage_settled(client, meeting_id):
     async with asyncio.timeout(10):
         while True:
@@ -207,7 +216,7 @@ async def stage_settled(client, meeting_id):
             await asyncio.sleep(0.02)
 
 
-async def test_import_transcribes_labels_summarizes_and_exports_with_audio_duration(tmp_path):
+async def test_import_transcribes_labels_and_waits_for_manual_minutes_with_audio_duration(tmp_path):
     minutes = Minutes()
     stage_summary = StageSummary()
     app = build(tmp_path, minutes=minutes, stage_summary=stage_summary, stage_summary_window_seconds=10)
@@ -226,13 +235,17 @@ async def test_import_transcribes_labels_summarizes_and_exports_with_audio_durat
         assert meeting["department_name"] == "测试部门"
         assert meeting["processing"]["status"] == "ready"
         assert meeting["segments"][0]["speaker_status"] == "assigned"
-        assert "[说话人 1]" in minutes.calls[0]
-        assert len(minutes.calls) == 1
+        assert minutes.calls == []
         prefix = f"/api/meetings/{meeting['id']}"
         exported = await client.get(prefix + "/download")
         assert exported.text == meeting["text"] + "\n"
         assert "# 导入会议" not in exported.text
-        assert (await client.get(prefix + "/minutes")).json()["status"] == "ready"
+        assert (await client.get(prefix + "/minutes")).json()["status"] == "not_started"
+        assert (await client.head(prefix + "/minutes/download")).status_code == 404
+        assert (await client.post(prefix + "/minutes", json={"mode": "default"})).status_code == 202
+        assert (await minutes_settled(client, meeting["id"]))["status"] == "ready"
+        assert "[说话人 1]" in minutes.calls[0]
+        assert len(minutes.calls) == 1
         assert (await client.head(prefix + "/minutes/download")).status_code == 200
         docx = await client.get(prefix + "/minutes/download?format=docx")
         assert docx.status_code == 200
@@ -291,6 +304,8 @@ async def test_key_speakers_are_snapshotted_and_carried_through_import(tmp_path)
         assert response.status_code == 202, response.text
         meeting = await settled(client, response.json()["id"])
         assert meeting["key_speakers"] == [{"voiceprint_id": voiceprint_id, "name": "重点人员", "status": "detected"}]
+        assert (await client.post(f"/api/meetings/{meeting['id']}/minutes", json={"mode": "default"})).status_code == 202
+        await minutes_settled(client, meeting["id"])
         assert "重点人员（已确认发言）" in minutes.prompts[0]
         assert "## 重点人员发言/观点" in (await client.get(f"/api/meetings/{meeting['id']}/minutes")).json()["text"]
 
@@ -322,8 +337,39 @@ async def test_key_speaker_without_confirmed_speech_is_reported(tmp_path):
         response = await imported(client, key_speaker_ids=json.dumps([voiceprint["id"]]))
         meeting = await settled(client, response.json()["id"])
         assert meeting["key_speakers"][0]["status"] == "not_detected"
+        assert (await client.post(f"/api/meetings/{meeting['id']}/minutes", json={"mode": "default"})).status_code == 202
+        await minutes_settled(client, meeting["id"])
         minutes_text = (await client.get(f"/api/meetings/{meeting['id']}/minutes")).json()["text"]
         assert "未出席人员：未检测到有效发言" in minutes_text
+
+
+async def test_custom_minutes_range_uses_selected_transcript_segments(tmp_path):
+    minutes = Minutes()
+    app = build(tmp_path, minutes=minutes)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        user = await login(client)
+        store = app.state.meeting_store
+        meeting = store.create("范围会议", user_id=user["id"])
+        store.transition(meeting["id"], "end", user_id=user["id"])
+        store.transcript(meeting["id"]).update(segments=[
+            {"segment_id": 0, "text": "前段内容", "start_ms": 0, "end_ms": 1000,
+             "speaker_ids": [], "speaker_status": "unknown", "speaker_turns": []},
+            {"segment_id": 1, "text": "范围开始", "start_ms": 1000, "end_ms": 2000,
+             "speaker_ids": [], "speaker_status": "unknown", "speaker_turns": []},
+            {"segment_id": 2, "text": "范围结束", "start_ms": 2000, "end_ms": 3000,
+             "speaker_ids": [], "speaker_status": "unknown", "speaker_turns": []},
+            {"segment_id": 3, "text": "后段内容", "start_ms": 3000, "end_ms": 4000,
+             "speaker_ids": [], "speaker_status": "unknown", "speaker_turns": []},
+        ])
+        response = await client.post(f"/api/meetings/{meeting['id']}/minutes", json={
+            "mode": "custom", "start_segment_id": 1, "end_segment_id": 2,
+        })
+        assert response.status_code == 202, response.text
+        assert (await minutes_settled(client, meeting["id"]))["status"] == "ready"
+        assert "范围开始" in minutes.calls[0]
+        assert "范围结束" in minutes.calls[0]
+        assert "前段内容" not in minutes.calls[0]
+        assert "后段内容" not in minutes.calls[0]
 
 
 async def test_mp3_import_is_decoded_by_ffmpeg_and_processed(tmp_path):
@@ -376,24 +422,25 @@ async def test_import_guards_incomplete_results_and_recovers_after_restart(tmp_p
         assert restarted.state.stage_summaries.store.recoverable() == []
 
 
-async def test_summary_retry_keeps_transcript_and_does_not_rerun_asr(tmp_path, caplog):
+async def test_manual_summary_retry_keeps_transcript_and_does_not_rerun_asr(tmp_path, caplog):
     caplog.set_level(logging.ERROR)
     decoder, minutes = Decoder(), Minutes(fail=True)
     app = build(tmp_path, decoder=decoder, minutes=minutes)
     async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         await login(client)
         meeting = (await imported(client)).json()
-        failed = await settled(client, meeting["id"])
-        assert failed["import_job"]["status"] == "failed"
-        assert failed["import_job"]["stage"] == "summarizing"
-        assert "Meeting summary generation failed" in caplog.text
-        assert "Audio import failed" not in caplog.text
+        completed_meeting = await settled(client, meeting["id"])
+        assert completed_meeting["import_job"]["status"] == "ready"
+        assert (await client.post(f"/api/meetings/{meeting['id']}/minutes", json={"mode": "default"})).status_code == 202
+        failed = await minutes_settled(client, meeting["id"])
+        assert failed["status"] == "failed"
+        assert "Minutes generation failed" in caplog.text
         samples = decoder.samples
         minutes.fail = False
-        assert (await client.post(f"/api/meetings/{meeting['id']}/import/retry")).status_code == 202
-        completed = await settled(client, meeting["id"])
-        assert completed["import_job"]["status"] == "ready"
-        assert completed["segments"] == failed["segments"]
+        assert (await client.post(f"/api/meetings/{meeting['id']}/minutes", json={"mode": "default"})).status_code == 202
+        completed_minutes = await minutes_settled(client, meeting["id"])
+        assert completed_minutes["status"] == "ready"
+        assert (await client.get(f"/api/meetings/{meeting['id']}" )).json()["segments"] == completed_meeting["segments"]
         assert decoder.samples == samples
 
 
@@ -649,7 +696,7 @@ async def test_chunked_multiple_audio_files_create_one_combined_meeting(tmp_path
         assert len((await client.get("/api/meetings")).json()) == 1
 
 
-async def test_missing_speaker_models_preserves_transcription_and_summary(tmp_path):
+async def test_missing_speaker_models_preserves_transcription_until_manual_summary(tmp_path):
     stage_summary = StageSummary()
     app = build(tmp_path, stage_summary=stage_summary, stage_summary_window_seconds=10)
     app.state.diarization_service.workers[0].readiness = lambda: "缺少本地说话人模型"
@@ -659,7 +706,9 @@ async def test_missing_speaker_models_preserves_transcription_and_summary(tmp_pa
         assert meeting["import_job"]["status"] == "ready"
         assert meeting["processing"]["status"] == "unavailable"
         assert meeting["text"]
-        assert (await client.get(f"/api/meetings/{meeting['id']}/minutes")).json()["status"] == "ready"
+        assert (await client.get(f"/api/meetings/{meeting['id']}/minutes")).json()["status"] == "not_started"
+        assert (await client.post(f"/api/meetings/{meeting['id']}/minutes", json={"mode": "default"})).status_code == 202
+        assert (await minutes_settled(client, meeting["id"]))["status"] == "ready"
         assert stage_summary.calls == []
         assert (await client.get(f"/api/meetings/{meeting['id']}/stage-summaries")).json() == []
 

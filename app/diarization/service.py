@@ -198,7 +198,7 @@ class DiarizationService:
                 self._schedule(meeting_id)
             else:
                 await self._status(meeting_id, job["status"], job["error"])
-                await self._minutes(meeting_id)
+                await self._publish_minutes(meeting_id)
 
     async def finish(self, meeting_id, retry=False):
         async with self.finish_lock:
@@ -225,12 +225,7 @@ class DiarizationService:
                     logger.error("Could not save finalization state for %s", meeting_id, exc_info=completed.exception())
             task.add_done_callback(finished)
 
-    async def _minutes(self, meeting_id):
-        # A saved attempt is the durable deduplication boundary, including failed
-        # attempts interrupted by a restart. Only an explicit user action retries it.
-        result = await self.minutes.get(meeting_id)
-        if result["status"] == "not_started":
-            await self.minutes.after_end(await asyncio.to_thread(self.store.get, meeting_id))
+    async def _publish_minutes(self, meeting_id):
         self.events.publish(meeting_id, {"type": "minutes", "minutes": await self.minutes.get(meeting_id)})
 
     async def _finalize(self, meeting_id):
@@ -271,7 +266,7 @@ class DiarizationService:
             except Exception:
                 logger.exception("Could not release stage summaries after diarization for %s", meeting_id)
         if not self.closed:
-            await self._minutes(meeting_id)
+            await self._publish_minutes(meeting_id)
 
     async def _correct(self, meeting_id, offline=False):
         directory = self.store.directory(meeting_id)
@@ -343,7 +338,7 @@ class DiarizationService:
         return FINAL_TIMEOUT_BASE_SECONDS + windows * FINAL_TIMEOUT_SECONDS_PER_AUDIO_SECOND
 
     async def correct_import(self, meeting_id):
-        """The import job owns persistence and summary scheduling for uploaded audio."""
+        """The import job owns persistence for uploaded-audio speaker correction."""
         await self._status(meeting_id, "queued")
         try:
             async with self.final_slots:

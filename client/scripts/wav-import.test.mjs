@@ -73,9 +73,13 @@ for (const frontend of ["client", "web"]) {
       await page.getByRole("button", { name: "重试处理", exact: true }).click();
       await page.locator(".import-progress").getByText("导入处理完成", { exact: true }).waitFor();
       await page.getByRole("tab", { name: "会议纪要", exact: true }).click();
+      await page.getByRole("heading", { name: "让会议有清晰的下一步", exact: true }).waitFor();
+      await page.getByRole("button", { name: "生成纪要", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
       await page.getByRole("heading", { name: "核心结论", exact: true }).waitFor();
       const regeneration = page.waitForResponse((response) => response.url().endsWith(`/api/meetings/${meeting.id}/minutes`) && response.request().method() === "POST");
       await page.getByRole("button", { name: "重新生成", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
       assert.equal((await regeneration).status(), 202);
       await page.getByRole("button", { name: "重新生成", exact: true }).waitFor();
       await page.waitForFunction(() => [...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "重新生成" && !button.disabled));

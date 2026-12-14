@@ -520,7 +520,7 @@ test(
       await page.getByRole("button", { name: "结束会议", exact: true }).click();
       await until(async () => (await api.get(paused.id)).status === "ended");
       await until(
-        async () => (await api.minutes(paused.id)).status === "ready",
+        async () => (await api.minutes(paused.id)).status === "not_started",
       );
       const remote = await api.get(paused.id);
       assert.equal(remote.department_name, "浏览器测试部门");
@@ -529,6 +529,8 @@ test(
       for (const paragraph of remote.text.split("\n\n"))
         assert.ok(rendered.includes(paragraph));
       await page.getByRole("tab", { name: "会议纪要", exact: true }).click();
+      await page.getByRole("button", { name: "生成纪要", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "生成纪要", exact: true }).click();
       await page
         .getByRole("heading", { name: "核心结论", exact: true })
         .waitFor();

@@ -16,7 +16,7 @@ from .recordings import AudioArchive, SAMPLE_RATE
 logger = logging.getLogger(__name__)
 
 
-async def meeting_socket(websocket: WebSocket, meeting_id, store, models, minutes, factory, *, settings,
+async def meeting_socket(websocket: WebSocket, meeting_id, store, models, factory, *, settings,
                          system_settings, diarization=None, events=None, stage_summaries=None, user_id=None):
     """Bind one browser and one model stream to a meeting; persist only final segments."""
     await websocket.accept()
@@ -236,8 +236,6 @@ async def meeting_socket(websocket: WebSocket, meeting_id, store, models, minute
                         meeting = await asyncio.to_thread(store.transition, meeting_id, "end", owner, user_id)
                         if diarization:
                             await diarization.finish(meeting_id)
-                        else:
-                            await minutes.after_end(meeting)
                     else:
                         meeting = await asyncio.to_thread(store.get, meeting_id, user_id)
                 elif action == "ping":

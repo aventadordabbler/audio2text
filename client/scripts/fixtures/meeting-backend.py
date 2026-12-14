@@ -194,7 +194,7 @@ if import_audio:
     app.state.model_configs.save("asr", ModelConfigInput(base_url="http://asr.invalid/v1", model="fixture"))
 if controlled:
     # Only this localhost test process exposes controls. Real routes, durable
-    # revisions, job scheduling and minutes generation still run unchanged.
+    # revisions and job scheduling still run through the real backend routes.
     from fastapi import APIRouter
     from app.diarization.worker import WorkerError
     controls = {}

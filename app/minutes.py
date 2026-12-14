@@ -248,22 +248,27 @@ class MinutesService:
                 if close is not None:
                     await close()
 
-    async def start(self, meeting_id: str, *, automatic=False) -> dict[str, Any]:
+    async def start(
+        self,
+        meeting_id: str,
+        *,
+        mode: str = "default",
+        start_segment_id: int | None = None,
+        end_segment_id: int | None = None,
+    ) -> dict[str, Any]:
         async with self._lock:
+            if mode not in {"default", "custom"}:
+                raise MeetingError("纪要生成范围无效", 422)
             meeting = await asyncio.to_thread(self.store.get, meeting_id)
             if meeting is None:
                 raise MeetingError("会议不存在", 404)
             if meeting["status"] != "ended":
                 raise MeetingError("请先结束会议，再生成完整会议纪要")
             imported = meeting.get("import_job")
-            if imported and imported["status"] != "ready" and imported["stage"] != "summarizing":
-                raise MeetingError("导入音频尚未完成转写和说话人处理，完成后将自动生成纪要")
+            if imported and imported["status"] != "ready":
+                raise MeetingError("导入音频尚未完成转写和说话人处理")
             if await asyncio.to_thread(self.store.processing_active, meeting_id):
-                raise MeetingError("正在校正说话人，完成后将生成纪要")
-            if automatic and (await self.get(meeting_id))["status"] != "not_started":
-                return await self.get(meeting_id)
-            if not meeting["text"].strip():
-                raise MeetingError("没有转写内容，无法生成会议纪要", 422)
+                raise MeetingError("正在校正说话人，请完成后再生成纪要")
             if not self.available:
                 raise MeetingError("尚未配置大语言模型，请在模型配置中添加。", 503)
             if meeting_id in self.tasks:
@@ -273,8 +278,21 @@ class MinutesService:
             )
             try:
                 document = await asyncio.to_thread(self.store.transcript(meeting_id).read)
-                meeting["text"] = plain_text(document, labels=True) if document["segments"] else meeting["text"]
-                context, missing, fallback = key_speaker_context(meeting, document)
+                source_document = document
+                if mode == "custom":
+                    segments = document.get("segments", [])
+                    indexes = {segment.get("segment_id"): index for index, segment in enumerate(segments)}
+                    if start_segment_id not in indexes or end_segment_id not in indexes:
+                        raise MeetingError("请选择有效的转写起止片段", 422)
+                    start_index = indexes[start_segment_id]
+                    end_index = indexes[end_segment_id]
+                    if start_index > end_index:
+                        raise MeetingError("结束片段必须晚于开始片段", 422)
+                    source_document = {**document, "segments": segments[start_index : end_index + 1]}
+                meeting["text"] = plain_text(source_document, labels=True) if source_document["segments"] else meeting["text"]
+                if not meeting["text"].strip():
+                    raise MeetingError("没有转写内容，无法生成会议纪要", 422)
+                context, missing, fallback = key_speaker_context(meeting, source_document)
                 if context:
                     base_prompt = meeting.get("minutes_format_prompt") or MINUTES_PROMPT
                     meeting["minutes_format_prompt"] = f"{base_prompt}\n\n{context}"
@@ -299,14 +317,6 @@ class MinutesService:
         self.tasks.pop(meeting_id, None)
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.error("Could not finalize minutes task for %s", meeting_id, exc_info=error)
-
-    async def after_end(self, meeting: dict[str, Any]) -> None:
-        try:
-            if self.available and meeting["text"].strip():
-                await self.start(meeting["id"], automatic=True)
-        except Exception:
-            # A summary failure must not make a successfully ended recording look failed.
-            logger.exception("Could not schedule minutes for meeting %s", meeting["id"])
 
     async def _generate(self, meeting: dict[str, Any], generator: MinutesGenerator) -> None:
         try:

@@ -173,8 +173,12 @@ export class MeetingApi {
     );
   }
 
-  generateMinutes(id) {
-    return this.minutes(id, { method: "POST" });
+  generateMinutes(id, options = {}) {
+    return this.minutes(id, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(options),
+    });
   }
 
   diarizationStatus(options = {}) {

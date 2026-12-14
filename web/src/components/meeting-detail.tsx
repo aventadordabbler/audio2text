@@ -145,7 +145,7 @@ export function MeetingDetail({
     {
       key: "minutes",
       label:
-        imported ? (importJob?.status === "ready" ? "纪要已保存" : importJob?.stage === "summarizing" ? importStatusLabel(importJob) : "等待纪要") : status === "ended"
+        imported ? (importJob?.status === "ready" ? (meeting.minutes_version ? "纪要已保存" : "等待纪要") : importJob?.stage === "summarizing" ? importStatusLabel(importJob) : "等待纪要") : status === "ended"
           ? meeting.minutes_version
             ? "纪要已保存"
             : "等待纪要"

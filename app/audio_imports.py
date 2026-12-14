@@ -36,9 +36,9 @@ async def _disk(function, *args, **kwargs):
 
 
 class AudioImportService:
-    def __init__(self, store, models, settings, system_settings, diarization, minutes, decoder_factory=None, stage_summaries=None, events=None):
+    def __init__(self, store, models, settings, system_settings, diarization, decoder_factory=None, stage_summaries=None, events=None):
         self.store, self.models, self.settings, self.system_settings = store, models, settings, system_settings
-        self.diarization, self.minutes = diarization, minutes
+        self.diarization = diarization
         self.stage_summaries = stage_summaries
         self.events = events
         self.decoder_factory = decoder_factory
@@ -85,8 +85,6 @@ class AudioImportService:
                         for index, filename in enumerate(filenames)]
         if self.decoder_factory is None:
             await _disk(self.models.require, "asr")
-        if not self.minutes.available:
-            raise MeetingError("请先配置大语言模型，再导入音频生成会议总结", 503)
         upload_directory = self.store.path.parent / ".audio-uploads"
         upload_directory.mkdir(parents=True, exist_ok=True)
         async with self.upload_slots:
@@ -156,8 +154,6 @@ class AudioImportService:
             })
         if self.decoder_factory is None:
             await _disk(self.models.require, "asr")
-        if not self.minutes.available:
-            raise MeetingError("请先配置大语言模型，再导入音频生成会议总结", 503)
         uploads = self.store.path.parent / ".audio-uploads"
         uploads.mkdir(parents=True, exist_ok=True)
         upload_id = uuid4().hex
@@ -433,7 +429,7 @@ class AudioImportService:
                     await self._transcribe(meeting_id, job)
                     meeting = await _disk(self.store.get, meeting_id)
                     if not meeting["text"].strip():
-                        raise MeetingError("音频中未识别到有效讲话内容，无法生成会议总结", 422)
+                        raise MeetingError("音频中未识别到有效讲话内容", 422)
                     await self._update(meeting_id, stage="diarizing")
                     job["stage"] = "diarizing"
                     stage = "diarizing"
@@ -441,15 +437,13 @@ class AudioImportService:
                     speaker_ready = await self.diarization.correct_import(meeting_id)
                     if speaker_ready and self.stage_summaries is not None:
                         await self.stage_summaries.finish(meeting_id, job["total_samples"])
-                    await self._update(meeting_id, stage="summarizing")
-                    stage = "summarizing"
-                result = await self.minutes.get(meeting_id)
-                if result["status"] != "ready" or result.get("stale"):
-                    await self.minutes.start(meeting_id)
-                    result = await self.minutes.wait(meeting_id)
-                if result["status"] != "ready":
-                    raise MeetingError(result.get("error") or "会议总结生成失败，请重试")
-                await self._update(meeting_id, status="ready", error="")
+                    await self._update(meeting_id, stage="completed")
+                    stage = "completed"
+                elif job["stage"] == "summarizing":
+                    # Complete imports created by older versions without rerunning a summary task.
+                    await self._update(meeting_id, stage="completed")
+                    stage = "completed"
+                await self._update(meeting_id, status="ready", stage="completed", error="")
             except asyncio.CancelledError:
                 raise  # Keep the current stage and checkpoint for startup recovery.
             except Exception as exc:

@@ -107,6 +107,12 @@ class MinutesFormatGenerateInput(BaseModel):
         return value.strip()
 
 
+class MinutesGenerateInput(BaseModel):
+    mode: Literal["default", "custom"] = "default"
+    start_segment_id: int | None = Field(default=None, ge=0)
+    end_segment_id: int | None = Field(default=None, ge=0)
+
+
 class RegisterInput(BaseModel):
     account: str = Field(min_length=1, max_length=60)
     password: str = Field(min_length=8, max_length=128)
@@ -192,7 +198,7 @@ def create_app(
         stage_summaries=stage_summaries, system_settings=system_settings,
     )
     audio_imports = AudioImportService(
-        store, models, app_settings, system_settings, diarization, minutes, import_decoder_factory,
+        store, models, app_settings, system_settings, diarization, import_decoder_factory,
         stage_summaries=stage_summaries, events=events,
     )
     voiceprints = VoiceprintService(store, diarization, app_settings)
@@ -548,9 +554,15 @@ def create_app(
         return await stage_summaries.list(meeting_id)
 
     @app.post("/api/meetings/{meeting_id}/minutes", status_code=202)
-    async def generate_minutes(meeting_id: str, request: Request) -> dict[str, Any]:
+    async def generate_minutes(meeting_id: str, request: Request, payload: MinutesGenerateInput | None = None) -> dict[str, Any]:
         get_meeting(meeting_id, request)
-        return await minutes.start(meeting_id)
+        payload = payload or MinutesGenerateInput()
+        return await minutes.start(
+            meeting_id,
+            mode=payload.mode,
+            start_segment_id=payload.start_segment_id,
+            end_segment_id=payload.end_segment_id,
+        )
 
     @app.head("/api/meetings/{meeting_id}/minutes/download")
     @app.get("/api/meetings/{meeting_id}/minutes/download")
@@ -663,7 +675,7 @@ def create_app(
         if user is None:
             await websocket.close(code=1008, reason="请先登录")
             return
-        await meeting_socket(websocket, meeting_id, store, models, minutes, stream_factory,
+        await meeting_socket(websocket, meeting_id, store, models, stream_factory,
                              settings=app_settings, diarization=diarization, events=events,
                              stage_summaries=stage_summaries, system_settings=system_settings,
                              user_id=None if user.get("is_admin") else user["id"])
