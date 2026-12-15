@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from starlette.datastructures import UploadFile
 
+from app.audio_imports import AudioImportService
 from app.config import Settings
 from app.main import create_app
 from app.meetings import MeetingError, MeetingStore
@@ -66,6 +67,16 @@ class Decoder:
 
     async def close(self):
         pass
+
+
+class OfflineDecoder(Decoder):
+    def __init__(self):
+        super().__init__()
+        self.transcribe_calls = []
+
+    async def transcribe(self, audio, language):
+        self.transcribe_calls.append((len(audio), language))
+        return "离线识别结果"
 
 
 class SpeakerWorker:
@@ -278,6 +289,58 @@ async def test_import_transcribes_labels_and_waits_for_manual_minutes_with_audio
         assert (await client.delete(prefix)).status_code == 204
 
 
+async def test_short_import_sends_one_complete_audio_range_to_asr(tmp_path):
+    decoder = OfflineDecoder()
+    app = build(tmp_path, decoder=decoder)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        await login(client)
+        response = await imported(client)
+        meeting = await settled(client, response.json()["id"])
+
+    assert meeting["import_job"]["status"] == "ready"
+    assert decoder.transcribe_calls == [(round(3.25 * 16000), None)]
+
+
+async def test_long_import_uses_non_overlapping_offline_chunks(tmp_path):
+    decoder = OfflineDecoder()
+    app = build(
+        tmp_path,
+        decoder=decoder,
+        asr_offline_full_file_seconds=1,
+    )
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        await login(client)
+        response = await client.post(
+            "/api/meetings/import",
+            data={"title": "长音频"},
+            files={"file": ("long.wav", wav_bytes(70, 16000, 1), "audio/wav")},
+        )
+        meeting = await settled(client, response.json()["id"])
+
+    assert meeting["import_job"]["status"] == "ready"
+    assert [samples for samples, _ in decoder.transcribe_calls] == [960000, 160000]
+
+
+def test_offline_ranges_prefer_low_energy_boundaries():
+    sample_rate = 16000
+    ranges = AudioImportService._offline_ranges(
+        40 * sample_rate,
+        [12 * sample_rate, 24 * sample_rate],
+        0,
+        20 * sample_rate,
+    )
+
+    assert ranges == [
+        (0, 12 * sample_rate),
+        (12 * sample_rate, 24 * sample_rate),
+        (24 * sample_rate, 40 * sample_rate),
+    ]
+
+
 async def test_import_applies_wpe_only_when_echo_cancellation_is_enabled(tmp_path, monkeypatch):
     calls = []
 
@@ -286,7 +349,7 @@ async def test_import_applies_wpe_only_when_echo_cancellation_is_enabled(tmp_pat
         return samples
 
     monkeypatch.setattr("app.audio_imports.dereverberate", fake_dereverberate)
-    app = build(tmp_path)
+    app = build(tmp_path, decoder=OfflineDecoder())
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -744,7 +807,8 @@ async def test_missing_speaker_models_preserves_transcription_until_manual_summa
 
 
 async def test_silence_retains_audio_duration_without_hallucinating_minutes(tmp_path):
-    app = build(tmp_path)
+    decoder = OfflineDecoder()
+    app = build(tmp_path, decoder=decoder)
     silence = bytearray(wav_bytes())
     silence[44:] = bytes(len(silence) - 44)
     async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
@@ -758,6 +822,7 @@ async def test_silence_retains_audio_duration_without_hallucinating_minutes(tmp_
         assert meeting["import_job"]["status"] == "failed"
         assert "未识别到有效讲话" in meeting["import_job"]["error"]
         assert (await client.get(f"/api/meetings/{meeting['id']}/minutes")).json()["status"] == "not_started"
+    assert decoder.transcribe_calls == []
 
 
 async def test_import_queue_does_not_change_recording_lifecycle(tmp_path):

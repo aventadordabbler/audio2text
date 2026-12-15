@@ -1,4 +1,4 @@
-"""Fixed-window Qwen transcription over OpenAI-compatible APIs.
+"""Realtime fixed-window and offline bounded-range Qwen transcription.
 
 No model weights, torch, qwen_asr or vLLM are loaded in this process.
 Algorithm reference: QwenLM/Qwen3-ASR, inference/qwen3_asr.py (Apache-2.0).
@@ -75,10 +75,13 @@ def rollback_prefix(raw: str, tokenizer: Tokenizer, count: int = 5) -> str:
 def parse_text(raw: str) -> str:
     text = raw.strip().removeprefix("<|im_start|>assistant").strip()
     text = re.sub(r"(?:<\|(?:im_end|endoftext)\|>\s*)+$", "", text).strip()
-    # Only remove leading metadata, preserving literal tags within speech.
-    prefix = re.compile(r"^(?:language\s+[^<\r\n]+\s*)?<asr_text>", re.IGNORECASE)
-    while match := prefix.match(text):
-        text = text[match.end():].strip()
+    # Qwen may repeat this metadata header inside long responses.
+    text = re.sub(
+        r"(?:language[ \t]+[^<\r\n]+)?[ \t\r\n]*<asr_text>",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip()
     if text.lower() == "language none":
         return ""  # Incomplete metadata is not speech.
     return text
@@ -127,7 +130,7 @@ def merge_window_text(previous: str, candidate: str, max_overlap: int = 120) -> 
 
 
 class RemoteDecoder:
-    """Each meeting owns a bounded rolling window and an async HTTP client."""
+    """Each meeting owns a decoder state and an async HTTP client."""
 
     def __init__(
         self,
@@ -200,6 +203,17 @@ class RemoteDecoder:
             await self._decode_window(state)
         return state.text
 
+    async def transcribe(self, audio, language):
+        """Transcribe one offline audio range with a single model request."""
+        samples = np.asarray(audio, dtype=np.float32)
+        if samples.ndim != 1:
+            raise ValueError("ASR 离线输入必须是单声道音频")
+        if not len(samples):
+            return ""
+        state = DecodeState(language, len(samples), len(samples))
+        await self._decode(samples, state, max_tokens=2048)
+        return state.text.strip()
+
     @staticmethod
     def _append_window(chunk, state):
         state.total_samples += len(chunk)
@@ -215,7 +229,7 @@ class RemoteDecoder:
             "end_ms": round(state.total_samples / 16),
         }
 
-    async def _decode(self, chunk, state):
+    async def _decode(self, chunk, state, *, max_tokens=512):
         wav = as_wav(chunk)
         started = perf_counter()
         try:
@@ -248,7 +262,7 @@ class RemoteDecoder:
                         )
                     result = await self.client.chat.completions.create(
                         model=self.config.model, messages=messages, temperature=0,
-                        max_tokens=512, extra_body=extra,
+                        max_tokens=max_tokens, extra_body=extra,
                     )
                     if not result.choices or result.choices[0].finish_reason != "stop":
                         raise ASRError("ASR 返回了不完整的识别结果，录音已停止；已定稿内容已保存。")

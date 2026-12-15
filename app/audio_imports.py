@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
@@ -24,6 +25,11 @@ from .wpe import BLOCK_SAMPLES, context_samples, delay_frames, dereverberate
 
 logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
+OFFLINE_FRAME_SAMPLES = SAMPLE_RATE // 50
+OFFLINE_SCAN_SAMPLES = SAMPLE_RATE * 10
+OFFLINE_MIN_SILENCE_SAMPLES = round(SAMPLE_RATE * 0.6)
+OFFLINE_MIN_CHUNK_SAMPLES = SAMPLE_RATE * 10
+OFFLINE_ENERGY_THRESHOLD = 10 ** (-45 / 10)
 
 
 async def _disk(function, *args, **kwargs):
@@ -404,6 +410,11 @@ class AudioImportService:
             window_seconds=self.settings.asr_window_seconds, stride_seconds=self.settings.asr_stride_seconds)
         try:
             await decoder.prepare()
+            if callable(getattr(decoder, "transcribe", None)):
+                await self._transcribe_offline(
+                    meeting_id, job, meeting, transcript, document, decoder, cursor,
+                )
+                return
             session = SpeechSession(decoder, LANGUAGES.get(meeting["language"], meeting["language"]))
             session.position, session.segment_id = cursor, document["next_segment_id"]
             wpe_delay = delay_frames(meeting["echo_delay_ms"]) if meeting["echo_cancellation_enabled"] else None
@@ -454,6 +465,114 @@ class AudioImportService:
             await self._update(meeting_id, processed_samples=job["total_samples"])
         finally:
             await decoder.close()
+
+    @staticmethod
+    def _low_energy_boundaries(directory, total_samples):
+        boundaries = []
+        has_voice = False
+        low_start = None
+        for start in range(0, total_samples, OFFLINE_SCAN_SAMPLES):
+            end = min(start + OFFLINE_SCAN_SAMPLES, total_samples)
+            samples = read_audio(directory, start, end)
+            frame_count = len(samples) // OFFLINE_FRAME_SAMPLES
+            frames = samples[:frame_count * OFFLINE_FRAME_SAMPLES].reshape(
+                frame_count, OFFLINE_FRAME_SAMPLES,
+            )
+            energies = np.mean(frames * frames, axis=1)
+            for index, is_low in enumerate(energies < OFFLINE_ENERGY_THRESHOLD):
+                frame_start = start + index * OFFLINE_FRAME_SAMPLES
+                if is_low:
+                    if low_start is None:
+                        low_start = frame_start
+                    continue
+                has_voice = True
+                if low_start is not None:
+                    if frame_start - low_start >= OFFLINE_MIN_SILENCE_SAMPLES:
+                        boundaries.append((low_start + frame_start) // 2)
+                    low_start = None
+        if low_start is not None and total_samples - low_start >= OFFLINE_MIN_SILENCE_SAMPLES:
+            boundaries.append((low_start + total_samples) // 2)
+        return boundaries, has_voice
+
+    @staticmethod
+    def _offline_ranges(total_samples, boundaries, start, max_chunk_samples):
+        ranges = []
+        cursor = start
+        while cursor < total_samples:
+            max_end = min(total_samples, cursor + max_chunk_samples)
+            low = bisect_left(boundaries, cursor + OFFLINE_MIN_CHUNK_SAMPLES)
+            high = bisect_right(boundaries, max_end)
+            end = boundaries[high - 1] if high > low else max_end
+            if end <= cursor:
+                end = max_end
+            ranges.append((cursor, end))
+            cursor = end
+        return ranges
+
+    @staticmethod
+    async def _offline_audio(directory, start, end, total_samples, wpe_delay):
+        if wpe_delay is None:
+            return await _disk(read_audio, directory, start, end)
+        context = context_samples(wpe_delay)
+        read_start = max(0, start - context)
+        read_end = min(total_samples, end + context)
+        raw = await _disk(read_audio, directory, read_start, read_end)
+        processed = await _disk(dereverberate, raw, wpe_delay)
+        offset = start - read_start
+        return processed[offset:offset + end - start]
+
+    @staticmethod
+    def _contains_voice(samples):
+        frame_count = len(samples) // OFFLINE_FRAME_SAMPLES
+        if not frame_count:
+            return bool(len(samples) and np.any(samples))
+        frames = samples[:frame_count * OFFLINE_FRAME_SAMPLES].reshape(
+            frame_count, OFFLINE_FRAME_SAMPLES,
+        )
+        return bool(np.any(np.mean(frames * frames, axis=1) >= OFFLINE_ENERGY_THRESHOLD))
+
+    async def _transcribe_offline(self, meeting_id, job, meeting, transcript, document, decoder, cursor):
+        directory = self.store.directory(meeting_id)
+        total_samples = job["total_samples"]
+        language = LANGUAGES.get(meeting["language"], meeting["language"])
+        wpe_delay = delay_frames(meeting["echo_delay_ms"]) if meeting["echo_cancellation_enabled"] else None
+        capture_id = json.loads((directory / "audio/manifest.json").read_text(encoding="utf-8"))[
+            "captures"][0]["id"]
+        segment_id = document["next_segment_id"]
+
+        async def save(text, start, end):
+            nonlocal segment_id
+            saved = await _disk(transcript.final, segment_id, text, round(start / 16),
+                                round(end / 16), capture_id)
+            segment_id += 1
+            if saved and self.events:
+                self.events.publish(meeting_id, saved)
+            await self._update(meeting_id, processed_samples=min(total_samples, end))
+
+        if cursor >= total_samples:
+            await self._update(meeting_id, processed_samples=total_samples)
+            return
+
+        if total_samples - cursor <= round(self.settings.asr_offline_full_file_seconds * SAMPLE_RATE):
+            ranges = [(cursor, total_samples)]
+        else:
+            boundaries, has_voice = await _disk(self._low_energy_boundaries, directory, total_samples)
+            if not has_voice:
+                await self._update(meeting_id, processed_samples=total_samples)
+                return
+            ranges = self._offline_ranges(
+                total_samples, boundaries, cursor,
+                BLOCK_SAMPLES,
+            )
+
+        for start, end in ranges:
+            audio = await self._offline_audio(directory, start, end, total_samples, wpe_delay)
+            if not self._contains_voice(audio):
+                await self._update(meeting_id, processed_samples=min(total_samples, end))
+                continue
+            text = await decoder.transcribe(audio, language)
+            await save(text, start, end)
+        await self._update(meeting_id, processed_samples=total_samples)
 
     async def _run(self, meeting_id):
         async with self.slots:

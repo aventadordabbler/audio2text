@@ -72,10 +72,10 @@ ASR 配置在页面“模型配置”中保存，包括 API 地址、模型名�
 
 | 模式 | 请求接口 | 适用场景 | 行为 |
 | --- | --- | --- | --- |
-| `qwen_streaming` | `/chat/completions` | Qwen3-ASR 和支持前缀续写的 vLLM | 固定滚动音频窗口，使用 assistant 前缀和末尾 token 回退继续生成 |
-| `transcription` | `/audio/transcriptions` | 只支持文件转写的 OpenAI 兼容服务 | 使用相同固定窗口，通过重叠文字合并临时结果 |
+| `qwen_streaming` | `/chat/completions` | Qwen3-ASR 和支持前缀续写的 vLLM | 实时识别使用固定滚动窗口，离线分段独立请求 |
+| `transcription` | `/audio/transcriptions` | 只支持文件转写的 OpenAI 兼容服务 | 实时识别使用固定窗口，离线导入使用整文件或低能量边界分段 |
 
-两种模式都不会提交不断增长的整段会议音频。默认窗口为 5 秒、步长为 2 秒，模型单次请求大小受到窗口上限约束。窗口和步长由 `ASR_WINDOW_SECONDS`、`ASR_STRIDE_SECONDS` 控制。
+实时识别默认使用 5 秒窗口和 2 秒步长。离线导入默认将不超过 60 秒的文件一次发送给 ASR，较长文件按低能量边界切分，每段最多 60 秒。实时窗口和步长由 `ASR_WINDOW_SECONDS`、`ASR_STRIDE_SECONDS` 控制，离线整文件阈值由 `ASR_OFFLINE_FULL_FILE_SECONDS` 控制。
 
 Qwen 前缀续写要求服务支持 `input_audio`、assistant 前缀、`continue_final_message=true` 和 `add_generation_prompt=false`。仅支持普通 OpenAI 兼容接口的服务应选择 `transcription` 模式。管理员可在“系统管理”中开启请求级模板；开启后应用会随请求发送内置模板，对应的 vLLM 服务必须允许请求级模板。
 
@@ -121,6 +121,10 @@ SpeechSession 使用能量阈值、连续有声判断和静音尾部检测：默
 Qwen 模式在窗口内继续使用前缀回退；文件转写模式对相邻窗口的文字做最长公共重叠合并。两种模式都按会议内顺序执行请求，避免结果乱序。
 
 固定窗口解决了累计音频导致请求越来越慢的问题，但模型平均处理时间仍应低于步长。若模型处理速度不足，系统会报告 ASR 延迟；积压超过硬上限时会安全暂停并保存已定稿内容。
+
+## 离线导入转写
+
+离线导入不复用实时识别的窗口和步长。音频不超过 `ASR_OFFLINE_FULL_FILE_SECONDS` 时整文件请求一次，较长音频先按 20 ms 帧计算能量，在连续 600 ms 低能量处切分，单段长度最多为 60 秒。没有合适静音边界时，达到单段上限后强制切分，段之间不重叠。
 
 ### 流控和恢复
 
@@ -239,6 +243,7 @@ Windows 标准版（Electron 35.7.5）安装包和便携版使用 `npm run dist:
 | `ASR_TOKENIZER` | `data/tokenizers/qwen` | Qwen 前缀回退所需的本地 tokenizer |
 | `ASR_WINDOW_SECONDS` | `5` | ASR 固定窗口长度 |
 | `ASR_STRIDE_SECONDS` | `2` | ASR 窗口推进步长 |
+| `ASR_OFFLINE_FULL_FILE_SECONDS` | `60` | 离线导入使用整文件请求的时长上限 |
 | `DIARIZATION_MODEL_DIR` | `models/diarization` | CAM++、FSMN-VAD 权重目录 |
 | `DIARIZATION_SEGMENTATION_DIR` | `models/pyannote/segmentation-3.0` | segmentation 权重目录 |
 | `DIARIZATION_WORKERS` | `2` | 说话人后台工作者数量 |

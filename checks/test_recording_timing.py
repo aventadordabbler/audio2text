@@ -8,7 +8,7 @@ from app.asr import StreamingTranscriber
 from app.audio import SpeechSession, StreamOptions
 from app.meetings import MeetingError, MeetingStore
 from app.model_configs import ModelConfig
-from app.qwen_streaming import RemoteDecoder
+from app.qwen_streaming import RemoteDecoder, parse_text
 from app.recordings import AudioArchive
 
 
@@ -84,6 +84,34 @@ async def test_decoder_diagnostics_summarize_request_latency():
     assert diagnostics["last_request_ms"] >= 0
     assert diagnostics["average_request_ms"] >= 0
     assert diagnostics["max_request_ms"] >= diagnostics["last_request_ms"]
+
+
+async def test_decoder_transcribe_sends_one_complete_audio_range():
+    calls = []
+
+    class Transcriptions:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(text="整段识别结果")
+
+    client = FakeOpenAI()
+    client.audio.transcriptions = Transcriptions()
+    decoder = RemoteDecoder(
+        ModelConfig("http://asr.invalid", "test", "", 10, "transcription"),
+        client=client,
+    )
+
+    result = await decoder.transcribe(np.zeros(3 * 16000, dtype=np.float32), "zh")
+
+    assert result == "整段识别结果"
+    assert len(calls) == 1
+    assert len(calls[0]["file"][1]) > 44
+
+
+def test_parse_text_removes_repeated_asr_protocol_headers():
+    raw = "language Chinese<asr_text>前半段。language Chinese<asr_text>后半段。"
+
+    assert parse_text(raw) == "前半段。后半段。"
 
 
 class WindowMetadataEngine:

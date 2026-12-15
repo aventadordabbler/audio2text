@@ -208,6 +208,7 @@ docker compose --profile app --profile asr --profile llm ps
 | ASR_TOKENIZER | data/tokenizers/qwen | qwen_streaming 所需 tokenizer 路径；容器内对应 /app/data/tokenizers/qwen。 |
 | ASR_WINDOW_SECONDS | 5 | 每次 ASR 请求的音频窗口长度，单位秒。 |
 | ASR_STRIDE_SECONDS | 2 | ASR 窗口推进步长，不能大于窗口长度。 |
+| ASR_OFFLINE_FULL_FILE_SECONDS | 60 | 离线导入直接发送整文件的时长上限，单位秒。 |
 | DIARIZATION_MODEL_DIR | models/diarization | 宿主机说话人模型目录，挂载到容器 /app/models/diarization。 |
 | DIARIZATION_SEGMENTATION_DIR | models/pyannote/segmentation-3.0 | 宿主机 segmentation 模型目录，挂载到容器 /app/models/pyannote/segmentation-3.0。 |
 | DIARIZATION_WORKERS | 2 | 说话人校正后台工作者数量。 |

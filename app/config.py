@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     asr_tokenizer: str = Field(default=DEFAULT_TOKENIZER, min_length=1, max_length=2000)
     asr_window_seconds: float = Field(default=5.0, ge=1.0, le=30.0)
     asr_stride_seconds: float = Field(default=2.0, ge=0.5, le=30.0)
+    # shortcut: keep each offline ASR request within the existing 60-second audio block.
+    asr_offline_full_file_seconds: float = Field(default=60.0, ge=1.0, le=60.0)
     data_dir: Path = Path("data/archives")
     database_path: Path | None = None
     diarization_model_dir: Path = Path("models/diarization")
