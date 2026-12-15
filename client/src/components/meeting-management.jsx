@@ -189,7 +189,6 @@ export function CreateMeetingDialog({
                   </SelectContent>
                 </Select>
               </Label>
-              <p className="management-help">创建后会在后台上传、转写并标注说话人，完成后可在会议纪要页手动生成。</p>
             </>
           )}
           <Label className="form-field">

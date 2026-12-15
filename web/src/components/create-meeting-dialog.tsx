@@ -267,10 +267,10 @@ export function CreateMeetingDialog({
                 {error}
               </p>
             )}
-            <div className="mt-6 flex items-start gap-2.5 rounded-lg bg-muted/60 px-3.5 py-3 text-xs leading-5 text-muted-foreground">
+            {source !== "wav" && <div className="mt-6 flex items-start gap-2.5 rounded-lg bg-muted/60 px-3.5 py-3 text-xs leading-5 text-muted-foreground">
               <Mic className="mt-0.5 size-3.5 shrink-0" />
-              <p>{source === "wav" ? "创建后会在后台上传、转写并标注说话人，完成后可在会议纪要页手动生成。" : "创建后进入会议，点击「开始录音」才会开启麦克风。"}</p>
-            </div>
+              <p>创建后进入会议，点击「开始录音」才会开启麦克风。</p>
+            </div>}
           </div>
           <DialogFooter className="m-0 border-t bg-muted/30 px-7 py-5 sm:justify-between">
             <Button
