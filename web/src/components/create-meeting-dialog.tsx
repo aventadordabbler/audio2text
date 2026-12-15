@@ -176,42 +176,47 @@ export function CreateMeetingDialog({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-3.5">
-                <label className="flex items-center justify-between gap-4">
-                  <span>
-                    <strong className="block text-sm font-medium">启用回声消除</strong>
-                    <small className="mt-1 block text-xs leading-5 text-muted-foreground">离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
-                  </span>
-                  <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={submitting} aria-label="启用回声消除" />
-                </label>
-                {echoCancellationEnabled && <div className="space-y-2">
-                  <Label htmlFor="echo-delay-input">回声传播延时（毫秒）</Label>
-                  <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
-                  <p className="text-xs leading-5 text-muted-foreground">填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</p>
-                </div>}
-              </div>
-              <div className="space-y-2.5">
-                <Label>重点人员（可选）</Label>
-                {voiceprints.length ? <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" disabled={submitting} className="h-11 w-full justify-between font-normal">
-                      <span className={selectedKeySpeakers.length ? "text-foreground" : "text-muted-foreground"}>{keySpeakerLabel}</span>
-                      <ChevronDown className="size-4 text-muted-foreground" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="meeting-filter-menu w-(--radix-dropdown-menu-trigger-width) min-w-0">
-                    {voiceprints.map((voiceprint) => <DropdownMenuCheckboxItem
-                      key={voiceprint.id}
-                      checked={keySpeakerIds.includes(voiceprint.id)}
-                      disabled={submitting}
-                      onSelect={(event) => event.preventDefault()}
-                      onCheckedChange={(checked) => setKeySpeakerIds((current) => checked ? [...current, voiceprint.id] : current.filter((id) => id !== voiceprint.id))}
-                    >
-                      <span className="min-w-0 truncate">{voiceprint.name}</span>{voiceprint.department_name && <small className="ml-auto shrink-0 text-muted-foreground">{voiceprint.department_name}</small>}
-                    </DropdownMenuCheckboxItem>)}
-                  </DropdownMenuContent>
-                </DropdownMenu> : <p className="text-xs leading-5 text-muted-foreground">暂无可选声纹，可直接创建会议。</p>}
-              </div>
+              <details className="rounded-lg border border-border/70 bg-muted/30 p-3.5">
+                <summary className="cursor-pointer text-sm font-medium">高级选项</summary>
+                <div className="mt-4 space-y-5">
+                  <div className="space-y-3">
+                    <label className="flex items-center justify-between gap-4">
+                      <span>
+                        <strong className="block text-sm font-medium">启用回声消除</strong>
+                        <small className="mt-1 block text-xs leading-5 text-muted-foreground">离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
+                      </span>
+                      <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={submitting} aria-label="启用回声消除" />
+                    </label>
+                    {echoCancellationEnabled && <div className="space-y-2">
+                      <Label htmlFor="echo-delay-input">回声传播延时（毫秒）</Label>
+                      <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
+                      <p className="text-xs leading-5 text-muted-foreground">填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</p>
+                    </div>}
+                  </div>
+                  <div className="space-y-2.5">
+                    <Label>重点人员（可选）</Label>
+                    {voiceprints.length ? <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" disabled={submitting} className="h-11 w-full justify-between font-normal">
+                          <span className={selectedKeySpeakers.length ? "text-foreground" : "text-muted-foreground"}>{keySpeakerLabel}</span>
+                          <ChevronDown className="size-4 text-muted-foreground" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="meeting-filter-menu w-(--radix-dropdown-menu-trigger-width) min-w-0">
+                        {voiceprints.map((voiceprint) => <DropdownMenuCheckboxItem
+                          key={voiceprint.id}
+                          checked={keySpeakerIds.includes(voiceprint.id)}
+                          disabled={submitting}
+                          onSelect={(event) => event.preventDefault()}
+                          onCheckedChange={(checked) => setKeySpeakerIds((current) => checked ? [...current, voiceprint.id] : current.filter((id) => id !== voiceprint.id))}
+                        >
+                          <span className="min-w-0 truncate">{voiceprint.name}</span>{voiceprint.department_name && <small className="ml-auto shrink-0 text-muted-foreground">{voiceprint.department_name}</small>}
+                        </DropdownMenuCheckboxItem>)}
+                      </DropdownMenuContent>
+                    </DropdownMenu> : <p className="text-xs leading-5 text-muted-foreground">暂无可选声纹，可直接创建会议。</p>}
+                  </div>
+                </div>
+              </details>
               {source === "wav" && <div className="space-y-2.5">
                 <Label htmlFor="wav-input">音频文件</Label>
                 <Input id="wav-input" type="file" multiple accept=".wav,.mp3,audio/wav,audio/x-wav,audio/mpeg" required disabled={submitting}

@@ -2595,6 +2595,22 @@ button:disabled {
   flex-direction: column;
   gap: 20px;
 }
+.advanced-options {
+  padding: 12px 14px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  background: #fafafa;
+}
+.advanced-options > summary {
+  color: #525252;
+  font-size: 12px;
+  font-weight: 550;
+  list-style: none;
+}
+.advanced-options > summary::-webkit-details-marker { display: none; }
+.advanced-options > summary::after { content: "＋"; float: right; color: #8c8c8c; }
+.advanced-options[open] > summary::after { content: "－"; }
+.advanced-options-content { display: grid; gap: 20px; margin-top: 14px; }
 .management-form textarea {
   width: 100%;
   min-height: 180px;

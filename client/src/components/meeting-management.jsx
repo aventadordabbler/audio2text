@@ -211,38 +211,43 @@ export function CreateMeetingDialog({
               </SelectContent>
             </Select>
           </Label>
-          <div className="form-field echo-cancellation-field">
-            <label className="system-settings-toggle">
-              <span>
-                <strong>启用回声消除</strong>
-                <small>离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
-              </span>
-              <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={busy} aria-label="启用回声消除" />
-            </label>
-            {echoCancellationEnabled && <Label className="form-field">
-              <span>回声传播延时（毫秒）</span>
-              <Input type="number" min="1" max="2000" step="1" value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={busy} required />
-              <small>填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</small>
-            </Label>}
-          </div>
-          <div className="form-field">
-            <span>重点人员（可选）</span>
-            {voiceprints.length ? <details className="key-speaker-dropdown">
-              <summary className="key-speaker-trigger" aria-label="选择重点人员">
-                <span className={selectedKeySpeakers.length ? "" : "placeholder"}>{keySpeakerLabel}</span>
-                <ChevronDown size={15} />
-              </summary>
-              <div className="key-speaker-menu" role="group" aria-label="重点人员选项">
-                {voiceprints.map((voiceprint) => {
-                  const selected = keySpeakerIds.includes(voiceprint.id);
-                  return <button key={voiceprint.id} type="button" role="menuitemcheckbox" aria-checked={selected} className="key-speaker-menu-item" disabled={busy} onClick={() => setKeySpeakerIds((current) => selected ? current.filter((id) => id !== voiceprint.id) : [...current, voiceprint.id])}>
-                    <span className={`key-speaker-check${selected ? " selected" : ""}`}>{selected && <Check size={12} />}</span>
-                    <span className="key-speaker-menu-name">{voiceprint.name}</span>{voiceprint.department_name && <small>{voiceprint.department_name}</small>}
-                  </button>;
-                })}
+          <details className="advanced-options">
+            <summary>高级选项</summary>
+            <div className="advanced-options-content">
+              <div className="form-field echo-cancellation-field">
+                <label className="system-settings-toggle">
+                  <span>
+                    <strong>启用回声消除</strong>
+                    <small>离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
+                  </span>
+                  <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={busy} aria-label="启用回声消除" />
+                </label>
+                {echoCancellationEnabled && <Label className="form-field">
+                  <span>回声传播延时（毫秒）</span>
+                  <Input type="number" min="1" max="2000" step="1" value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={busy} required />
+                  <small>填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</small>
+                </Label>}
               </div>
-            </details> : <p className="management-help">暂无可选声纹，可直接创建会议。</p>}
-          </div>
+              <div className="form-field">
+                <span>重点人员（可选）</span>
+                {voiceprints.length ? <details className="key-speaker-dropdown">
+                  <summary className="key-speaker-trigger" aria-label="选择重点人员">
+                    <span className={selectedKeySpeakers.length ? "" : "placeholder"}>{keySpeakerLabel}</span>
+                    <ChevronDown size={15} />
+                  </summary>
+                  <div className="key-speaker-menu" role="group" aria-label="重点人员选项">
+                    {voiceprints.map((voiceprint) => {
+                      const selected = keySpeakerIds.includes(voiceprint.id);
+                      return <button key={voiceprint.id} type="button" role="menuitemcheckbox" aria-checked={selected} className="key-speaker-menu-item" disabled={busy} onClick={() => setKeySpeakerIds((current) => selected ? current.filter((id) => id !== voiceprint.id) : [...current, voiceprint.id])}>
+                        <span className={`key-speaker-check${selected ? " selected" : ""}`}>{selected && <Check size={12} />}</span>
+                        <span className="key-speaker-menu-name">{voiceprint.name}</span>{voiceprint.department_name && <small>{voiceprint.department_name}</small>}
+                      </button>;
+                    })}
+                  </div>
+                </details> : <p className="management-help">暂无可选声纹，可直接创建会议。</p>}
+              </div>
+            </div>
+          </details>
           <Label className="form-field">
             <span>会议名称</span>
             <Input
