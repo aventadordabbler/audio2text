@@ -125,17 +125,19 @@ export function CreateMeetingDialog({
       >
         <form id="create-form" onSubmit={submit}>
           <div className="create-dialog-body px-7 pb-7 pt-8">
-            <div className="mb-5 flex size-12 items-center justify-center rounded-2xl border border-neutral-100 bg-neutral-50 text-neutral-600">
-              <AudioLines className="size-6" />
+            <div className="mb-5 flex items-start gap-3">
+              <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-neutral-100 bg-neutral-50 text-neutral-600">
+                <AudioLines className="size-6" />
+              </div>
+              <DialogHeader className="pt-1 text-left">
+                <DialogTitle className="text-xl font-semibold tracking-tight">
+                  开始一场新会议
+                </DialogTitle>
+                <DialogDescription className="mt-2 leading-6">
+                  设置会议名称与转写语言。
+                </DialogDescription>
+              </DialogHeader>
             </div>
-            <DialogHeader className="text-left">
-              <DialogTitle className="text-xl font-semibold tracking-tight">
-                开始一场新会议
-              </DialogTitle>
-              <DialogDescription className="mt-2 leading-6">
-                设置会议名称与转写语言。
-              </DialogDescription>
-            </DialogHeader>
             <div className="mt-7 space-y-5">
               <div className="space-y-2.5">
                 <Label htmlFor="source-input">创建方式</Label>
