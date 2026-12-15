@@ -40,6 +40,8 @@ export interface Meeting {
   title: string
   language: string | null
   meeting_level: "公开" | "内部" | "涉密"
+  echo_cancellation_enabled: boolean
+  echo_delay_ms: number | null
   department_id: string | null
   department_name: string | null
   minutes_format_id?: string | null
@@ -231,6 +233,8 @@ export async function importWav(
   onProgress?: (completed: number, total: number) => void,
   keySpeakerIds: string[] = [],
   meetingLevel = "公开",
+  echoCancellationEnabled = false,
+  echoDelayMs: number | null = null,
 ) {
   const files = Array.isArray(input) ? input : [input]
   const totalChunks = files.reduce((total, file) => total + Math.ceil(file.size / CHUNK_SIZE), 0)
@@ -243,6 +247,8 @@ export async function importWav(
       meeting_level: meetingLevel,
       minutes_format_id: minutesFormatId,
       key_speaker_ids: keySpeakerIds,
+      echo_cancellation_enabled: echoCancellationEnabled,
+      echo_delay_ms: echoCancellationEnabled ? echoDelayMs : null,
       files: files.map((file) => ({
         filename: file.name,
         file_size: file.size,

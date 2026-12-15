@@ -20,6 +20,8 @@ from .minutes_formats import DEFAULT_MINUTES_FORMAT_ID, DEFAULT_MINUTES_FORMAT_N
 logger = logging.getLogger(__name__)
 MEETING_ID = re.compile(r"^[0-9a-f]{32}$")
 MEETING_LEVELS = frozenset(("公开", "内部", "涉密"))
+ECHO_DELAY_MIN_MS = 1
+ECHO_DELAY_MAX_MS = 2000
 MEETING_SELECT = """SELECT meetings.*, departments.name AS department_name,
     minutes_formats.name AS minutes_format_name, minutes_formats.prompt AS minutes_format_prompt,
     users.account AS creator_account, users.employee_id AS creator_employee_id,
@@ -90,6 +92,8 @@ class MeetingStore:
                     minutes_format_id TEXT REFERENCES minutes_formats(id),
                     key_speakers TEXT NOT NULL DEFAULT '[]',
                     meeting_level TEXT NOT NULL DEFAULT '公开',
+                    echo_cancellation_enabled INTEGER NOT NULL DEFAULT 0,
+                    echo_delay_ms INTEGER,
                     user_id TEXT REFERENCES users(id)
                 )
             """)
@@ -103,6 +107,10 @@ class MeetingStore:
                 db.execute("ALTER TABLE meetings ADD COLUMN key_speakers TEXT NOT NULL DEFAULT '[]'")
             if "meeting_level" not in {row["name"] for row in db.execute("PRAGMA table_info(meetings)")}:
                 db.execute("ALTER TABLE meetings ADD COLUMN meeting_level TEXT NOT NULL DEFAULT '公开'")
+            if "echo_cancellation_enabled" not in {row["name"] for row in db.execute("PRAGMA table_info(meetings)")}:
+                db.execute("ALTER TABLE meetings ADD COLUMN echo_cancellation_enabled INTEGER NOT NULL DEFAULT 0")
+            if "echo_delay_ms" not in {row["name"] for row in db.execute("PRAGMA table_info(meetings)")}:
+                db.execute("ALTER TABLE meetings ADD COLUMN echo_delay_ms INTEGER")
             db.execute("CREATE INDEX IF NOT EXISTS meetings_created ON meetings(created_at DESC, id DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS meetings_department ON meetings(department_id, created_at DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS meetings_user ON meetings(user_id, created_at DESC)")
@@ -166,6 +174,7 @@ class MeetingStore:
         if not isinstance(configured_key_speakers, list):
             configured_key_speakers = []
         result["key_speakers"] = configured_key_speakers
+        result["echo_cancellation_enabled"] = bool(result.get("echo_cancellation_enabled"))
         if result.get("minutes_format_id") in {None, DEFAULT_MINUTES_FORMAT_ID}:
             result.update(
                 minutes_format_id=DEFAULT_MINUTES_FORMAT_ID,
@@ -270,13 +279,21 @@ class MeetingStore:
     def create(self, title: str, language: str | None = None, department_id: str | None = None,
                minutes_format_id: str | None = None, key_speaker_ids: list[str] | None = None,
                *, imported_audio: Path | None = None, filename: str = "", user_id: str | None = None,
-               import_pending: bool = False, meeting_level: str = "公开") -> dict[str, Any]:
+               import_pending: bool = False, meeting_level: str = "公开",
+               echo_cancellation_enabled: bool = False, echo_delay_ms: int | None = None) -> dict[str, Any]:
         meeting_id, now = uuid4().hex, _timestamp()
         text_path = f"meetings/{meeting_id}/transcript.txt"
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if meeting_level not in MEETING_LEVELS:
                 raise MeetingError("会议等级无效", 422)
+            if type(echo_cancellation_enabled) is not bool:
+                raise MeetingError("回声消除开关无效", 422)
+            if echo_cancellation_enabled:
+                if type(echo_delay_ms) is not int or not ECHO_DELAY_MIN_MS <= echo_delay_ms <= ECHO_DELAY_MAX_MS:
+                    raise MeetingError(f"回声传播延时须为 {ECHO_DELAY_MIN_MS}–{ECHO_DELAY_MAX_MS} 毫秒", 422)
+            else:
+                echo_delay_ms = None
             if user_id:
                 user = db.execute("SELECT department_id FROM users WHERE id = ?", (user_id,)).fetchone()
                 if user is None:
@@ -302,9 +319,12 @@ class MeetingStore:
                 self.transcript(meeting_id).read()
                 db.execute(
                     """INSERT INTO meetings (id, title, language, status, text_path, created_at, updated_at,
-                       department_id, minutes_format_id, key_speakers, meeting_level, ended_at, duration_seconds, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       department_id, minutes_format_id, key_speakers, meeting_level,
+                       echo_cancellation_enabled, echo_delay_ms, ended_at, duration_seconds, user_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (meeting_id, title.strip(), language or None, "ended" if audio or import_pending else "created", text_path,
                      now, now, department_id, stored_minutes_format_id, key_speakers, meeting_level,
+                     int(echo_cancellation_enabled), echo_delay_ms,
                      now if audio or import_pending else None, audio.duration_seconds if audio else 0, user_id),
                 )
                 if audio:

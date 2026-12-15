@@ -18,7 +18,7 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_val
 from .realtime import meeting_socket
 from .auth import AuthStore
 from .config import Settings, get_settings
-from .meetings import MeetingError, MeetingStore
+from .meetings import ECHO_DELAY_MAX_MS, ECHO_DELAY_MIN_MS, MeetingError, MeetingStore
 from .minutes import MinutesGenerationError, MinutesGenerator, MinutesService
 from .model_configs import ModelConfigInput, ModelConfigStore, ModelKind
 from .model_probe import ModelProbeResult, probe_model
@@ -48,6 +48,8 @@ class MeetingCreate(BaseModel):
     minutes_format_id: str | None = Field(default=None, pattern=r"^(?:[a-f0-9]{32}|default)$")
     key_speaker_ids: list[str] = Field(default_factory=list, max_length=20)
     meeting_level: Literal["公开", "内部", "涉密"] = "公开"
+    echo_cancellation_enabled: bool = False
+    echo_delay_ms: int | None = Field(default=None, ge=ECHO_DELAY_MIN_MS, le=ECHO_DELAY_MAX_MS)
 
     @field_validator("title")
     @classmethod
@@ -147,6 +149,8 @@ class ChunkedImportStart(BaseModel):
     minutes_format_id: str | None = Field(default=None, pattern=r"^(?:[a-f0-9]{32}|default)$")
     key_speaker_ids: list[str] = Field(default_factory=list, max_length=20)
     meeting_level: Literal["公开", "内部", "涉密"] = "公开"
+    echo_cancellation_enabled: bool = False
+    echo_delay_ms: int | None = Field(default=None, ge=ECHO_DELAY_MIN_MS, le=ECHO_DELAY_MAX_MS)
 
     @field_validator("title")
     @classmethod
@@ -348,7 +352,9 @@ def create_app(
     def create_meeting(payload: MeetingCreate, request: Request) -> dict[str, Any]:
         return store.create(payload.title, payload.language, payload.department_id,
                             payload.minutes_format_id, payload.key_speaker_ids,
-                            user_id=request.state.user["id"], meeting_level=payload.meeting_level)
+                            user_id=request.state.user["id"], meeting_level=payload.meeting_level,
+                            echo_cancellation_enabled=payload.echo_cancellation_enabled,
+                            echo_delay_ms=payload.echo_delay_ms)
 
     @app.post("/api/meetings/import", status_code=202)
     async def import_meeting(
@@ -360,13 +366,16 @@ def create_app(
         minutes_format_id: str | None = Form(default=None, pattern=r"^(?:[a-f0-9]{32}|default)$"),
         key_speaker_ids: str = Form(default="[]"),
         meeting_level: Literal["公开", "内部", "涉密"] = Form(default="公开"),
+        echo_cancellation_enabled: bool = Form(default=False),
+        echo_delay_ms: int | None = Form(default=None, ge=ECHO_DELAY_MIN_MS, le=ECHO_DELAY_MAX_MS),
     ) -> dict[str, Any]:
         try:
             if not title.strip():
                 raise MeetingError("请输入会议名称", 422)
             return await audio_imports.create(file, title.strip(), language, department_id,
                                               request.state.user["id"], minutes_format_id,
-                                              parse_key_speaker_ids(key_speaker_ids), meeting_level)
+                                              parse_key_speaker_ids(key_speaker_ids), meeting_level,
+                                              echo_cancellation_enabled, echo_delay_ms)
         finally:
             for item in file:
                 await item.close()
@@ -382,6 +391,7 @@ def create_app(
         return await audio_imports.start_chunked(
             payload.title, payload.language, files, request.state.user["id"], payload.minutes_format_id,
             payload.key_speaker_ids, payload.meeting_level,
+            payload.echo_cancellation_enabled, payload.echo_delay_ms,
         )
 
     @app.put("/api/meetings/import/chunked/{upload_id}/{index}")

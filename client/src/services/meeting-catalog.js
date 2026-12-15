@@ -45,6 +45,8 @@ export function sessionFromMeeting(meeting, baseUrl, previous = {}) {
     importJob: meeting.import_job || null,
     departmentId: meeting.department_id,
     departmentName: meeting.department_name,
+    echo_cancellation_enabled: Boolean(meeting.echo_cancellation_enabled),
+    echo_delay_ms: meeting.echo_delay_ms ?? null,
     language: meeting.language,
     status: meeting.status === "ended" ? "completed" : meeting.status,
     startedAt: meeting.created_at,

@@ -223,7 +223,7 @@ export class MeetingApi {
     return result;
   }
 
-  create(title, departmentId = null, minutesFormatId = null, keySpeakerIds = [], meetingLevel = "公开") {
+  create(title, departmentId = null, minutesFormatId = null, keySpeakerIds = [], meetingLevel = "公开", echoCancellationEnabled = false, echoDelayMs = null) {
     return this.request("/api/meetings", {
       method: "POST",
       body: JSON.stringify({
@@ -234,6 +234,8 @@ export class MeetingApi {
         meeting_level: meetingLevel,
         minutes_format_id: minutesFormatId || null,
         key_speaker_ids: keySpeakerIds,
+        echo_cancellation_enabled: echoCancellationEnabled,
+        echo_delay_ms: echoCancellationEnabled ? echoDelayMs : null,
         ...(this.config.language === "auto"
           ? {}
           : { language: this.config.language }),
@@ -241,16 +243,16 @@ export class MeetingApi {
     });
   }
 
-  importWav(title, departmentId, file, language = this.config.language, onProgress, minutesFormatId = null, keySpeakerIds = [], meetingLevel = "公开") {
+  importWav(title, departmentId, file, language = this.config.language, onProgress, minutesFormatId = null, keySpeakerIds = [], meetingLevel = "公开", echoCancellationEnabled = false, echoDelayMs = null) {
     const files = Array.isArray(file) ? file : [file];
-    return this.importWavChunked(title, files, language, onProgress, minutesFormatId, keySpeakerIds, meetingLevel);
+    return this.importWavChunked(title, files, language, onProgress, minutesFormatId, keySpeakerIds, meetingLevel, echoCancellationEnabled, echoDelayMs);
   }
 
-  async importWavChunked(title, files, language = this.config.language, onProgress, minutesFormatId = null, keySpeakerIds = [], meetingLevel = "公开") {
+  async importWavChunked(title, files, language = this.config.language, onProgress, minutesFormatId = null, keySpeakerIds = [], meetingLevel = "公开", echoCancellationEnabled = false, echoDelayMs = null) {
     const totalChunks = files.reduce((total, file) => total + Math.ceil(file.size / CHUNK_SIZE), 0);
     const started = await this.request("/api/meetings/import/chunked", {
       method: "POST",
-      body: JSON.stringify({ title, language: language === "auto" ? null : language, meeting_level: meetingLevel, minutes_format_id: minutesFormatId, key_speaker_ids: keySpeakerIds, files: files.map((file) => ({ filename: file.name, file_size: file.size, total_chunks: Math.ceil(file.size / CHUNK_SIZE), chunk_size: CHUNK_SIZE })) }),
+      body: JSON.stringify({ title, language: language === "auto" ? null : language, meeting_level: meetingLevel, minutes_format_id: minutesFormatId, key_speaker_ids: keySpeakerIds, echo_cancellation_enabled: echoCancellationEnabled, echo_delay_ms: echoCancellationEnabled ? echoDelayMs : null, files: files.map((file) => ({ filename: file.name, file_size: file.size, total_chunks: Math.ceil(file.size / CHUNK_SIZE), chunk_size: CHUNK_SIZE })) }),
       signal: AbortSignal.timeout(900000),
     });
     const upload = (async () => {

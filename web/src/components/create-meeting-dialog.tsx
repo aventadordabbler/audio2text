@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import {
   Select,
   SelectContent,
@@ -39,6 +40,8 @@ export function CreateMeetingDialog({
   const [files, setFiles] = useState<File[]>([])
   const [language, setLanguage] = useState("auto")
   const [meetingLevel, setMeetingLevel] = useState("公开")
+  const [echoCancellationEnabled, setEchoCancellationEnabled] = useState(false)
+  const [echoDelayMs, setEchoDelayMs] = useState("")
   const [minutesFormatId, setMinutesFormatId] = useState("default")
   const [keySpeakerIds, setKeySpeakerIds] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
@@ -51,6 +54,8 @@ export function CreateMeetingDialog({
       setFiles([])
       setLanguage("auto")
       setMeetingLevel("公开")
+      setEchoCancellationEnabled(false)
+      setEchoDelayMs("")
       setMinutesFormatId(minutesFormats.find((item) => item.is_default)?.id || minutesFormats[0]?.id || "default")
       setKeySpeakerIds([])
       setUploadProgress(null)
@@ -65,11 +70,16 @@ export function CreateMeetingDialog({
       return
     }
     if (source === "wav" && !files.length) return
+    const parsedEchoDelayMs = Number.parseInt(echoDelayMs, 10)
+    if (echoCancellationEnabled && (!Number.isInteger(parsedEchoDelayMs) || parsedEchoDelayMs < 1 || parsedEchoDelayMs > 2000)) {
+      setError("回声传播延时须为 1–2000 毫秒。")
+      return
+    }
     setSubmitting(true)
     setError("")
     try {
       const result = source === "wav"
-        ? await importWav(files, title.trim(), language, minutesFormatId, (completed, total) => setUploadProgress({ completed, total }), keySpeakerIds, meetingLevel)
+        ? await importWav(files, title.trim(), language, minutesFormatId, (completed, total) => setUploadProgress({ completed, total }), keySpeakerIds, meetingLevel, echoCancellationEnabled, parsedEchoDelayMs)
         : await api<Meeting>("/api/meetings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -79,6 +89,8 @@ export function CreateMeetingDialog({
           meeting_level: meetingLevel,
           minutes_format_id: minutesFormatId,
           key_speaker_ids: keySpeakerIds,
+          echo_cancellation_enabled: echoCancellationEnabled,
+          echo_delay_ms: echoCancellationEnabled ? parsedEchoDelayMs : null,
         }),
       })
       const meeting = "meeting" in result ? result.meeting : result
@@ -161,6 +173,20 @@ export function CreateMeetingDialog({
                     {minutesFormats.map((format) => <SelectItem key={format.id} value={format.id}>{format.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-3.5">
+                <label className="flex items-center justify-between gap-4">
+                  <span>
+                    <strong className="block text-sm font-medium">启用回声消除</strong>
+                    <small className="mt-1 block text-xs leading-5 text-muted-foreground">离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
+                  </span>
+                  <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={submitting} aria-label="启用回声消除" />
+                </label>
+                {echoCancellationEnabled && <div className="space-y-2">
+                  <Label htmlFor="echo-delay-input">回声传播延时（毫秒）</Label>
+                  <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
+                  <p className="text-xs leading-5 text-muted-foreground">填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</p>
+                </div>}
               </div>
               <div className="space-y-2.5">
                 <Label>重点人员（可选）</Label>

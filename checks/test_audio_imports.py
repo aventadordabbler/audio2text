@@ -15,10 +15,11 @@ from starlette.datastructures import UploadFile
 
 from app.config import Settings
 from app.main import create_app
+from app.meetings import MeetingError, MeetingStore
 from app.minutes import MinutesGenerationError
 from app.model_configs import ModelConfigInput
 from app.system_settings import SYSTEM_SETTING_DEFAULTS
-from app.wpe import dereverberate
+from app.wpe import delay_frames, dereverberate
 
 
 def wav_bytes(seconds=3.25, rate=44100, channels=2):
@@ -277,6 +278,29 @@ async def test_import_transcribes_labels_and_waits_for_manual_minutes_with_audio
         assert (await client.delete(prefix)).status_code == 204
 
 
+async def test_import_applies_wpe_only_when_echo_cancellation_is_enabled(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_dereverberate(samples, delay):
+        calls.append(delay)
+        return samples
+
+    monkeypatch.setattr("app.audio_imports.dereverberate", fake_dereverberate)
+    app = build(tmp_path)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        await login(client)
+        enabled = await imported(client, echo_cancellation_enabled="true", echo_delay_ms="120")
+        enabled_meeting = await settled(client, enabled.json()["id"])
+        disabled = await imported(client)
+        await settled(client, disabled.json()["id"])
+
+    assert enabled_meeting["echo_cancellation_enabled"] is True
+    assert enabled_meeting["echo_delay_ms"] == 120
+    assert calls == [15]
+
+
 async def test_key_speakers_are_snapshotted_and_carried_through_import(tmp_path):
     minutes = Minutes()
     app = build(tmp_path, minutes=minutes)
@@ -289,9 +313,14 @@ async def test_key_speakers_are_snapshotted_and_carried_through_import(tmp_path)
         listed = (await client.get("/api/voiceprints")).json()
         assert [item["id"] for item in listed] == [voiceprint_id]
 
-        created = await client.post("/api/meetings", json={"title": "实时重点会议", "key_speaker_ids": [voiceprint_id]})
+        created = await client.post("/api/meetings", json={
+            "title": "实时重点会议", "key_speaker_ids": [voiceprint_id],
+            "echo_cancellation_enabled": True, "echo_delay_ms": 120,
+        })
         assert created.status_code == 201, created.text
         assert created.json()["key_speakers"] == [{"voiceprint_id": voiceprint_id, "name": "重点人员", "status": "not_detected"}]
+        assert created.json()["echo_cancellation_enabled"] is True
+        assert created.json()["echo_delay_ms"] == 120
 
         started = await client.post("/api/meetings/import/chunked", json={
             "title": "分片重点会议", "key_speaker_ids": [voiceprint_id],
@@ -782,7 +811,7 @@ async def test_client_cancellation_during_publication_still_schedules_meeting(tm
 def test_wpe_dereverberation_preserves_audio_shape_and_finite_values():
     samples = np.random.default_rng(7).normal(0, 0.02, 16000 * 2).astype(np.float32)
 
-    output = dereverberate(samples)
+    output = dereverberate(samples, delay_frames(120))
 
     assert output.shape == samples.shape
     assert output.dtype == np.float32
@@ -790,12 +819,30 @@ def test_wpe_dereverberation_preserves_audio_shape_and_finite_values():
     assert np.max(np.abs(output)) <= 1
 
 
+def test_wpe_delay_is_converted_from_milliseconds_to_stft_frames():
+    assert delay_frames(8) == 1
+    assert delay_frames(120) == 15
+
+
 def test_wpe_dereverberation_does_not_erase_stationary_audio():
     time = np.arange(16000 * 2, dtype=np.float32) / 16000
     samples = (0.25 * np.sin(2 * np.pi * 440 * time)).astype(np.float32)
 
-    output = dereverberate(samples)
+    output = dereverberate(samples, delay_frames(120))
 
     input_rms = np.sqrt(np.mean(samples * samples))
     output_rms = np.sqrt(np.mean(output * output))
     assert output_rms >= input_rms * 0.2
+
+
+def test_meeting_echo_settings_are_validated_and_persisted(tmp_path):
+    store = MeetingStore(tmp_path / "meetings.sqlite3")
+    enabled = store.create("启用回声消除", echo_cancellation_enabled=True, echo_delay_ms=120)
+    disabled = store.create("关闭回声消除", echo_cancellation_enabled=False, echo_delay_ms=120)
+
+    assert enabled["echo_cancellation_enabled"] is True
+    assert enabled["echo_delay_ms"] == 120
+    assert disabled["echo_cancellation_enabled"] is False
+    assert disabled["echo_delay_ms"] is None
+    with pytest.raises(MeetingError, match="回声传播延时"):
+        store.create("缺少延时", echo_cancellation_enabled=True)

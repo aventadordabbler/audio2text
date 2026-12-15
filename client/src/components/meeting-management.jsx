@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -72,6 +73,8 @@ export function CreateMeetingDialog({
   const [files, setFiles] = useState([]);
   const [language, setLanguage] = useState(initialLanguage);
   const [meetingLevel, setMeetingLevel] = useState("公开");
+  const [echoCancellationEnabled, setEchoCancellationEnabled] = useState(false);
+  const [echoDelayMs, setEchoDelayMs] = useState("");
   const [minutesFormatId, setMinutesFormatId] = useState("default");
   const [keySpeakerIds, setKeySpeakerIds] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -83,6 +86,8 @@ export function CreateMeetingDialog({
       setFiles([]);
       setLanguage(initialLanguage);
       setMeetingLevel("公开");
+      setEchoCancellationEnabled(false);
+      setEchoDelayMs("");
       setMinutesFormatId(minutesFormats.find((item) => item.is_default)?.id || minutesFormats[0]?.id || "default");
       setKeySpeakerIds([]);
       setError("");
@@ -91,6 +96,11 @@ export function CreateMeetingDialog({
   async function submit(event) {
     event.preventDefault();
     if (!title.trim() || busy || (source === "wav" && !files.length)) return;
+    const parsedEchoDelayMs = Number.parseInt(echoDelayMs, 10);
+    if (echoCancellationEnabled && (!Number.isInteger(parsedEchoDelayMs) || parsedEchoDelayMs < 1 || parsedEchoDelayMs > 2000)) {
+      setError("回声传播延时须为 1–2000 毫秒。");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -102,6 +112,8 @@ export function CreateMeetingDialog({
         minutesFormatId,
         keySpeakerIds,
         meetingLevel,
+        echoCancellationEnabled,
+        parsedEchoDelayMs,
       );
       onOpenChange(false);
     } catch (error) {
@@ -200,6 +212,20 @@ export function CreateMeetingDialog({
               </SelectContent>
             </Select>
           </Label>
+          <div className="form-field echo-cancellation-field">
+            <label className="system-settings-toggle">
+              <span>
+                <strong>启用回声消除</strong>
+                <small>离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
+              </span>
+              <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={busy} aria-label="启用回声消除" />
+            </label>
+            {echoCancellationEnabled && <Label className="form-field">
+              <span>回声传播延时（毫秒）</span>
+              <Input type="number" min="1" max="2000" step="1" value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={busy} required />
+              <small>填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</small>
+            </Label>}
+          </div>
           <div className="form-field">
             <span>重点人员（可选）</span>
             {voiceprints.length ? <details className="key-speaker-dropdown">

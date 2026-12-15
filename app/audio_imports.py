@@ -20,7 +20,7 @@ from .audio import SpeechSession
 from .meetings import MeetingError
 from .qwen_streaming import ASRError, RemoteDecoder
 from .recordings import AudioArchive, SAMPLE_RATE, read_audio
-from .wpe import BLOCK_SAMPLES, CONTEXT_SAMPLES, dereverberate
+from .wpe import BLOCK_SAMPLES, context_samples, delay_frames, dereverberate
 
 logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
@@ -77,7 +77,8 @@ class AudioImportService:
         return f"source{f'-{index}' if index is not None else ''}{suffix}"
 
     async def create(self, upload, title, language, department_id, user_id=None, minutes_format_id=None,
-                     key_speaker_ids=None, meeting_level="公开"):
+                     key_speaker_ids=None, meeting_level="公开", echo_cancellation_enabled=False,
+                     echo_delay_ms=None):
         uploads = upload if isinstance(upload, (list, tuple)) else [upload]
         if not uploads:
             raise MeetingError("请至少选择一个音频文件", 422)
@@ -109,7 +110,9 @@ class AudioImportService:
                 # Publish the meeting only after its complete archive and exact duration exist.
                 publishing = asyncio.create_task(self._publish(directory, title, language, department_id,
                                                                "、".join(filenames), user_id, minutes_format_id,
-                                                               key_speaker_ids, meeting_level=meeting_level))
+                                                               key_speaker_ids, meeting_level=meeting_level,
+                                                               echo_cancellation_enabled=echo_cancellation_enabled,
+                                                               echo_delay_ms=echo_delay_ms))
                 try:
                     return await asyncio.shield(publishing)
                 except asyncio.CancelledError:
@@ -133,7 +136,8 @@ class AudioImportService:
         return directory, meta
 
     async def start_chunked(self, title, language, files, user_id=None, minutes_format_id=None,
-                            key_speaker_ids=None, meeting_level="公开"):
+                            key_speaker_ids=None, meeting_level="公开", echo_cancellation_enabled=False,
+                            echo_delay_ms=None):
         if not files:
             raise MeetingError("请至少选择一个音频文件", 422)
         normalized = []
@@ -164,11 +168,14 @@ class AudioImportService:
         meeting = await _disk(
             self.store.create, title, language, None, minutes_format_id, key_speaker_ids,
             filename=filename, user_id=user_id, import_pending=True, meeting_level=meeting_level,
+            echo_cancellation_enabled=echo_cancellation_enabled, echo_delay_ms=echo_delay_ms,
         )
         meta = {
             "upload_id": upload_id, "title": title.strip(), "language": language,
             "files": normalized, "user_id": user_id, "minutes_format_id": minutes_format_id,
-            "key_speaker_ids": key_speaker_ids or [], "meeting_level": meeting_level, "meeting_id": meeting["id"],
+            "key_speaker_ids": key_speaker_ids or [], "meeting_level": meeting_level,
+            "echo_cancellation_enabled": echo_cancellation_enabled, "echo_delay_ms": echo_delay_ms,
+            "meeting_id": meeting["id"],
         }
         (directory / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
         result = {"upload_id": upload_id, "files": [
@@ -265,7 +272,8 @@ class AudioImportService:
                 return await self._publish(directory, meta["title"], meta["language"], None,
                                            "、".join(item["filename"] for item in files), user_id,
                                            meta.get("minutes_format_id"), meta.get("key_speaker_ids", []),
-                                           meta.get("meeting_id"), meta.get("meeting_level", "公开"))
+                                           meta.get("meeting_id"), meta.get("meeting_level", "公开"),
+                                           meta.get("echo_cancellation_enabled", False), meta.get("echo_delay_ms"))
             except BaseException as exc:
                 if meta.get("meeting_id"):
                     await self._update(meta["meeting_id"], status="failed", stage="initializing",
@@ -275,7 +283,8 @@ class AudioImportService:
                 raise
 
     async def _publish(self, directory, title, language, department_id, filename, user_id=None,
-                       minutes_format_id=None, key_speaker_ids=None, meeting_id=None, meeting_level="公开"):
+                       minutes_format_id=None, key_speaker_ids=None, meeting_id=None, meeting_level="公开",
+                       echo_cancellation_enabled=False, echo_delay_ms=None):
         async with self.lock:
             if meeting_id:
                 meeting = await _disk(self.store.attach_import, meeting_id, directory, filename, user_id)
@@ -283,7 +292,9 @@ class AudioImportService:
             else:
                 meeting = await _disk(self.store.create, title, language, department_id, minutes_format_id,
                                       key_speaker_ids, imported_audio=directory, filename=filename, user_id=user_id,
-                                      meeting_level=meeting_level)
+                                      meeting_level=meeting_level,
+                                      echo_cancellation_enabled=echo_cancellation_enabled,
+                                      echo_delay_ms=echo_delay_ms)
             self._schedule(meeting["id"])
             if self.events:
                 self.events.publish(meeting["id"], {"type": "snapshot", "meeting": meeting})
@@ -395,6 +406,8 @@ class AudioImportService:
             await decoder.prepare()
             session = SpeechSession(decoder, LANGUAGES.get(meeting["language"], meeting["language"]))
             session.position, session.segment_id = cursor, document["next_segment_id"]
+            wpe_delay = delay_frames(meeting["echo_delay_ms"]) if meeting["echo_cancellation_enabled"] else None
+            wpe_context = context_samples(wpe_delay) if wpe_delay is not None else None
             manifest = json.loads((directory / "audio/manifest.json").read_text())
             capture_id = manifest["captures"][0]["id"]
             async def save(events):
@@ -409,27 +422,34 @@ class AudioImportService:
                         meeting_id,
                         processed_samples=min(job["total_samples"], round(event["end_ms"] * 16)),
                     )
-            block_start = (cursor // BLOCK_SAMPLES) * BLOCK_SAMPLES
-            while block_start < job["total_samples"]:
-                block_end = min(block_start + BLOCK_SAMPLES, job["total_samples"])
-                if block_end <= cursor:
-                    block_start = block_end
-                    continue
-                read_start = max(0, block_start - CONTEXT_SAMPLES)
-                read_end = min(job["total_samples"], block_end + CONTEXT_SAMPLES)
-                raw_audio = await _disk(read_audio, directory, read_start, read_end)
-                audio = await _disk(dereverberate, raw_audio)
-                offset = block_start - read_start
-                block_audio = audio[offset:offset + block_end - block_start]
-                segment_start = max(cursor, block_start)
-                while segment_start < block_end:
-                    end = min(segment_start + SAMPLE_RATE, block_end)
-                    chunk_start = segment_start - block_start
-                    chunk_end = end - block_start
-                    await save(await session.feed_samples(block_audio[chunk_start:chunk_end]))
-                    segment_start = end
+            if wpe_delay is None:
+                while cursor < job["total_samples"]:
+                    end = min(cursor + SAMPLE_RATE, job["total_samples"])
+                    audio = await _disk(read_audio, directory, cursor, end)
+                    await save(await session.feed_samples(audio))
                     cursor = end
-                block_start = block_end
+            else:
+                block_start = (cursor // BLOCK_SAMPLES) * BLOCK_SAMPLES
+                while block_start < job["total_samples"]:
+                    block_end = min(block_start + BLOCK_SAMPLES, job["total_samples"])
+                    if block_end <= cursor:
+                        block_start = block_end
+                        continue
+                    read_start = max(0, block_start - wpe_context)
+                    read_end = min(job["total_samples"], block_end + wpe_context)
+                    raw_audio = await _disk(read_audio, directory, read_start, read_end)
+                    audio = await _disk(dereverberate, raw_audio, wpe_delay)
+                    offset = block_start - read_start
+                    block_audio = audio[offset:offset + block_end - block_start]
+                    segment_start = max(cursor, block_start)
+                    while segment_start < block_end:
+                        end = min(segment_start + SAMPLE_RATE, block_end)
+                        chunk_start = segment_start - block_start
+                        chunk_end = end - block_start
+                        await save(await session.feed_samples(block_audio[chunk_start:chunk_end]))
+                        segment_start = end
+                        cursor = end
+                    block_start = block_end
             await save(await session.flush())
             await self._update(meeting_id, processed_samples=job["total_samples"])
         finally:

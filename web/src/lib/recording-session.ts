@@ -354,6 +354,7 @@ export class RecordingSession {
           socket.send(bytes)
         },
         (error) => { this.update({ error: error.message }); this.disconnect() },
+        { echoCancellation: Boolean(this.snapshot.meeting?.echo_cancellation_enabled) },
       )
       await this.openSocket(id)
       await this.send(this.snapshot.meeting!.status === "created" ? "start" : "resume", {

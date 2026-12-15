@@ -153,7 +153,7 @@ export class MeetingRecorder {
     onPreview,
     onEvent,
     title = "未命名会议",
-    { departmentId = null, meetingId = null } = {},
+    { departmentId = null, meetingId = null, echoCancellationEnabled = false } = {},
   ) {
     if (!this.api) throw new Error("转写服务地址未配置");
     this.disconnect();
@@ -165,12 +165,13 @@ export class MeetingRecorder {
     this.meeting = null;
     this.transcriptQueue = Promise.resolve();
     try {
-      await this.openMedia();
-      this.setMeeting(
-        meetingId
-          ? await this.api.get(meetingId)
-          : await this.api.create(title, departmentId),
-      );
+      if (meetingId) {
+        this.setMeeting(await this.api.get(meetingId));
+        await this.openMedia();
+      } else {
+        await this.openMedia(echoCancellationEnabled);
+        this.setMeeting(await this.api.create(title, departmentId));
+      }
       await this.beginRecording();
     } catch (error) {
       this.disconnect();
@@ -546,7 +547,7 @@ export class MeetingRecorder {
     if (this.uploadError) throw this.uploadError;
   }
 
-  async openMedia() {
+  async openMedia(echoCancellation = Boolean(this.meeting?.echo_cancellation_enabled)) {
     this.uploadError = null;
     this.mediaRecorder = await this.createRecorder(
       (buffer) => {
@@ -571,6 +572,7 @@ export class MeetingRecorder {
         this.emitEvent({ type: "disconnected", text: error.message });
       },
       this.chunkSeconds,
+      { echoCancellation },
     );
     this.stream = this.mediaRecorder.stream;
   }

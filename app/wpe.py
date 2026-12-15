@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import warnings
+from math import ceil
 
 import numpy as np
 from nara_wpe.utils import istft, stft
@@ -13,15 +14,30 @@ from .recordings import SAMPLE_RATE
 FFT_SIZE = 512
 HOP_SIZE = 128
 TAPS = 10
-DELAY = 3
 ITERATIONS = 3
 BLOCK_SAMPLES = 60 * SAMPLE_RATE
 CONTEXT_SAMPLES = 2 * SAMPLE_RATE
 
 
-def dereverberate(samples: np.ndarray) -> np.ndarray:
+def delay_frames(delay_ms: int) -> int:
+    """Convert a user-configured propagation delay to STFT frames."""
+    if type(delay_ms) is not int or delay_ms <= 0:
+        raise ValueError("WPE 延时必须是正整数毫秒")
+    return max(1, ceil(delay_ms * SAMPLE_RATE / (HOP_SIZE * 1000)))
+
+
+def context_samples(delay: int) -> int:
+    """Return enough surrounding audio for the configured prediction delay."""
+    if type(delay) is not int or delay <= 0:
+        raise ValueError("WPE delay 必须是正整数帧")
+    return max(CONTEXT_SAMPLES, (delay + TAPS) * HOP_SIZE)
+
+
+def dereverberate(samples: np.ndarray, delay: int) -> np.ndarray:
     """Apply single-channel WPE while preserving the input sample count."""
     samples = np.asarray(samples, dtype=np.float32)
+    if type(delay) is not int or delay <= 0:
+        raise ValueError("WPE delay 必须是正整数帧")
     if samples.ndim != 1:
         raise ValueError("WPE 输入必须是单声道音频")
     if len(samples) < FFT_SIZE * 2 or not np.any(samples):
@@ -34,6 +50,8 @@ def dereverberate(samples: np.ndarray) -> np.ndarray:
         fading=True,
         pad=True,
     )
+    if spectrum.shape[1] <= delay + TAPS:
+        return samples.copy()
     filtered = np.empty_like(spectrum)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=FutureWarning)
@@ -41,7 +59,7 @@ def dereverberate(samples: np.ndarray) -> np.ndarray:
             filtered[:, :, frequency] = wpe_v7(
                 spectrum[:, :, frequency],
                 taps=TAPS,
-                delay=DELAY,
+                delay=delay,
                 iterations=ITERATIONS,
             )
 
