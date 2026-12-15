@@ -140,94 +140,6 @@ export function CreateMeetingDialog({
             </div>
             <div className="mt-7 space-y-5">
               <div className="space-y-2.5">
-                <Label htmlFor="source-input">创建方式</Label>
-                <Select value={source} onValueChange={setSource} disabled={submitting}>
-                  <SelectTrigger id="source-input" className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent
-                    position="popper"
-                    side="bottom"
-                    align="start"
-                    sideOffset={4}
-                    avoidCollisions={false}
-                    className="meeting-filter-menu"
-                  >
-                    <SelectItem value="recording">实时录音</SelectItem>
-                    <SelectItem value="wav">导入音频（WAV/MP3）</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2.5">
-                <Label htmlFor="meeting-level-input">会议等级</Label>
-                <Select value={meetingLevel} onValueChange={setMeetingLevel} disabled={submitting}>
-                  <SelectTrigger id="meeting-level-input" className="h-11 w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
-                    <SelectItem value="公开">公开</SelectItem>
-                    <SelectItem value="内部">内部</SelectItem>
-                    <SelectItem value="涉密">涉密</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2.5">
-                <Label htmlFor="minutes-format-input">纪要格式</Label>
-                <Select value={minutesFormatId} onValueChange={setMinutesFormatId} disabled={submitting}>
-                  <SelectTrigger id="minutes-format-input" className="h-11 w-full"><SelectValue placeholder="选择纪要格式" /></SelectTrigger>
-                  <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
-                    {minutesFormats.map((format) => <SelectItem key={format.id} value={format.id}>{format.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <details className="rounded-lg border border-border/70 bg-muted/30 p-3.5">
-                <summary className="cursor-pointer text-sm font-medium">高级选项</summary>
-                <div className="mt-4 space-y-5">
-                  <div className="space-y-3">
-                    <label className="flex items-center justify-between gap-4">
-                      <span>
-                        <strong className="block text-sm font-medium">启用回声消除</strong>
-                        <small className="mt-1 block text-xs leading-5 text-muted-foreground">离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
-                      </span>
-                      <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={submitting} aria-label="启用回声消除" />
-                    </label>
-                    {echoCancellationEnabled && <div className="space-y-2">
-                      <Label htmlFor="echo-delay-input">回声传播延时（毫秒）</Label>
-                      <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
-                      <p className="text-xs leading-5 text-muted-foreground">填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</p>
-                    </div>}
-                  </div>
-                  <div className="space-y-2.5">
-                    <Label>重点人员（可选）</Label>
-                    {voiceprints.length ? <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button type="button" variant="outline" disabled={submitting} className="h-11 w-full justify-between font-normal">
-                          <span className={selectedKeySpeakers.length ? "text-foreground" : "text-muted-foreground"}>{keySpeakerLabel}</span>
-                          <ChevronDown className="size-4 text-muted-foreground" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="meeting-filter-menu w-(--radix-dropdown-menu-trigger-width) min-w-0">
-                        {voiceprints.map((voiceprint) => <DropdownMenuCheckboxItem
-                          key={voiceprint.id}
-                          checked={keySpeakerIds.includes(voiceprint.id)}
-                          disabled={submitting}
-                          onSelect={(event) => event.preventDefault()}
-                          onCheckedChange={(checked) => setKeySpeakerIds((current) => checked ? [...current, voiceprint.id] : current.filter((id) => id !== voiceprint.id))}
-                        >
-                          <span className="min-w-0 truncate">{voiceprint.name}</span>{voiceprint.department_name && <small className="ml-auto shrink-0 text-muted-foreground">{voiceprint.department_name}</small>}
-                        </DropdownMenuCheckboxItem>)}
-                      </DropdownMenuContent>
-                    </DropdownMenu> : <p className="text-xs leading-5 text-muted-foreground">暂无可选声纹，可直接创建会议。</p>}
-                  </div>
-                </div>
-              </details>
-              {source === "wav" && <div className="space-y-2.5">
-                <Label htmlFor="wav-input">音频文件</Label>
-                <Input id="wav-input" type="file" multiple accept=".wav,.mp3,audio/wav,audio/x-wav,audio/mpeg" required disabled={submitting}
-                  onChange={(event) => {
-                    const selected = Array.from(event.target.files || [])
-                    setFiles(selected)
-                    if (selected[0] && !title.trim()) setTitle(selected[0].name.replace(/\.(wav|mp3)$/i, "").slice(0, 80))
-                  }} />
-              </div>}
-
-              <div className="space-y-2.5">
                 <Label htmlFor="title-input">
                   会议名称 <span className="text-muted-foreground">*</span>
                 </Label>
@@ -243,31 +155,83 @@ export function CreateMeetingDialog({
                 />
               </div>
               <div className="space-y-2.5">
-                <Label htmlFor="language-input">转写语言</Label>
-                <Select value={language} onValueChange={setLanguage} disabled={submitting}>
-                  <SelectTrigger id="language-input" className="h-11 w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent
-                    position="popper"
-                    side="bottom"
-                    align="start"
-                    sideOffset={4}
-                    avoidCollisions={false}
-                    className="meeting-filter-menu"
-                  >
-                    {STT_LANGUAGE_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.value === "auto" && <Sparkles className="size-3.5 text-neutral-500" />}
-                        {option.label}
-                      </SelectItem>
-                    ))}
+                <Label htmlFor="meeting-level-input">会议等级</Label>
+                <Select value={meetingLevel} onValueChange={setMeetingLevel} disabled={submitting}>
+                  <SelectTrigger id="meeting-level-input" className="h-11 w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
+                    <SelectItem value="公开">公开</SelectItem>
+                    <SelectItem value="内部">内部</SelectItem>
+                    <SelectItem value="涉密">涉密</SelectItem>
                   </SelectContent>
                 </Select>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  指定语言可以帮助模型更准确地理解对话。
-                </p>
               </div>
+              <div className="space-y-2.5">
+                <Label htmlFor="source-input">创建方式</Label>
+                <Select value={source} onValueChange={setSource} disabled={submitting}>
+                  <SelectTrigger id="source-input" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
+                    <SelectItem value="recording">实时录音</SelectItem>
+                    <SelectItem value="wav">导入音频（WAV/MP3）</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {source === "wav" && <div className="space-y-2.5">
+                <Label htmlFor="wav-input">音频文件</Label>
+                <Input id="wav-input" type="file" multiple accept=".wav,.mp3,audio/wav,audio/x-wav,audio/mpeg" required disabled={submitting}
+                  onChange={(event) => {
+                    const selected = Array.from(event.target.files || [])
+                    setFiles(selected)
+                    if (selected[0] && !title.trim()) setTitle(selected[0].name.replace(/\.(wav|mp3)$/i, "").slice(0, 80))
+                  }} />
+              </div>}
+              <div className="space-y-2.5">
+                <Label htmlFor="minutes-format-input">纪要格式</Label>
+                <Select value={minutesFormatId} onValueChange={setMinutesFormatId} disabled={submitting}>
+                  <SelectTrigger id="minutes-format-input" className="h-11 w-full"><SelectValue placeholder="选择纪要格式" /></SelectTrigger>
+                  <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
+                    {minutesFormats.map((format) => <SelectItem key={format.id} value={format.id}>{format.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2.5">
+                <Label htmlFor="language-input">转写语言</Label>
+                <Select value={language} onValueChange={setLanguage} disabled={submitting}>
+                  <SelectTrigger id="language-input" className="h-11 w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
+                    {STT_LANGUAGE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.value === "auto" && <Sparkles className="size-3.5 text-neutral-500" />}{option.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs leading-5 text-muted-foreground">指定语言可以帮助模型更准确地理解对话。</p>
+              </div>
+              <details className="rounded-lg border border-border/70 bg-muted/30 p-3.5">
+                <summary className="cursor-pointer text-sm font-medium">高级选项</summary>
+                <div className="mt-4 space-y-5">
+                  <div className="space-y-3">
+                    <label className="flex items-center justify-between gap-4">
+                      <span><strong className="block text-sm font-medium">启用回声消除</strong><small className="mt-1 block text-xs leading-5 text-muted-foreground">离线导入使用 WPE，实时录音请求浏览器回声消除。</small></span>
+                      <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={submitting} aria-label="启用回声消除" />
+                    </label>
+                    {echoCancellationEnabled && <div className="space-y-2">
+                      <Label htmlFor="echo-delay-input">回声传播延时（毫秒）</Label>
+                      <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
+                      <p className="text-xs leading-5 text-muted-foreground">填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</p>
+                    </div>}
+                  </div>
+                  <div className="space-y-2.5">
+                    <Label>重点人员（可选）</Label>
+                    {voiceprints.length ? <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" disabled={submitting} className="h-11 w-full justify-between font-normal"><span className={selectedKeySpeakers.length ? "text-foreground" : "text-muted-foreground"}>{keySpeakerLabel}</span><ChevronDown className="size-4 text-muted-foreground" /></Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="meeting-filter-menu w-(--radix-dropdown-menu-trigger-width) min-w-0">
+                        {voiceprints.map((voiceprint) => <DropdownMenuCheckboxItem key={voiceprint.id} checked={keySpeakerIds.includes(voiceprint.id)} disabled={submitting} onSelect={(event) => event.preventDefault()} onCheckedChange={(checked) => setKeySpeakerIds((current) => checked ? [...current, voiceprint.id] : current.filter((id) => id !== voiceprint.id))}>
+                          <span className="min-w-0 truncate">{voiceprint.name}</span>{voiceprint.department_name && <small className="ml-auto shrink-0 text-muted-foreground">{voiceprint.department_name}</small>}
+                        </DropdownMenuCheckboxItem>)}
+                      </DropdownMenuContent>
+                    </DropdownMenu> : <p className="text-xs leading-5 text-muted-foreground">暂无可选声纹，可直接创建会议。</p>}
+                  </div>
+                </div>
+              </details>
             </div>
             {error && (
               <p id="create-error" role="alert" className="mt-4 text-sm text-destructive">

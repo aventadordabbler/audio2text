@@ -144,6 +144,21 @@ export function CreateMeetingDialog({
             </DialogDescription>
           </DialogHeader>
           <Label className="form-field">
+            <span>会议名称</span>
+            <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={80} required disabled={busy} placeholder="例如：产品研发周会" />
+          </Label>
+          <Label className="form-field">
+            <span>会议等级</span>
+            <Select value={meetingLevel} onValueChange={setMeetingLevel} disabled={busy}>
+              <SelectTrigger aria-label="会议等级"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
+                <SelectItem value="公开">公开</SelectItem>
+                <SelectItem value="内部">内部</SelectItem>
+                <SelectItem value="涉密">涉密</SelectItem>
+              </SelectContent>
+            </Select>
+          </Label>
+          <Label className="form-field">
             <span>创建方式</span>
             <Select value={source} onValueChange={setSource} disabled={busy}>
               <SelectTrigger aria-label="创建方式"><SelectValue /></SelectTrigger>
@@ -171,43 +186,23 @@ export function CreateMeetingDialog({
                     if (selected[0] && !title.trim()) setTitle(selected[0].name.replace(/\.(wav|mp3)$/i, "").slice(0, 80));
                   }} />
               </Label>
-              <Label className="form-field">
-                <span>转写语言</span>
-                <Select value={language} onValueChange={setLanguage} disabled={busy}>
-                  <SelectTrigger aria-label="转写语言"><SelectValue /></SelectTrigger>
-                  <SelectContent
-                    position="popper"
-                    side="bottom"
-                    align="start"
-                    sideOffset={4}
-                    avoidCollisions={false}
-                    className="meeting-filter-menu"
-                  >
-                    {STT_LANGUAGE_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Label>
             </>
           )}
-          <Label className="form-field">
-            <span>会议等级</span>
-            <Select value={meetingLevel} onValueChange={setMeetingLevel} disabled={busy}>
-              <SelectTrigger aria-label="会议等级"><SelectValue /></SelectTrigger>
-              <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
-                <SelectItem value="公开">公开</SelectItem>
-                <SelectItem value="内部">内部</SelectItem>
-                <SelectItem value="涉密">涉密</SelectItem>
-              </SelectContent>
-            </Select>
-          </Label>
           <Label className="form-field">
             <span>纪要格式</span>
             <Select value={minutesFormatId} onValueChange={setMinutesFormatId} disabled={busy}>
               <SelectTrigger aria-label="纪要格式"><SelectValue placeholder="选择纪要格式" /></SelectTrigger>
               <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
                 {minutesFormats.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </Label>
+          <Label className="form-field">
+            <span>转写语言</span>
+            <Select value={language} onValueChange={setLanguage} disabled={busy}>
+              <SelectTrigger aria-label="转写语言"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" side="bottom" align="start" sideOffset={4} avoidCollisions={false} className="meeting-filter-menu">
+                {STT_LANGUAGE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
               </SelectContent>
             </Select>
           </Label>
@@ -248,17 +243,6 @@ export function CreateMeetingDialog({
               </div>
             </div>
           </details>
-          <Label className="form-field">
-            <span>会议名称</span>
-            <Input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              maxLength={80}
-              required
-              disabled={busy}
-              placeholder="例如：产品研发周会"
-            />
-          </Label>
           {error && (
             <p role="alert" className="management-error">
               {error}
