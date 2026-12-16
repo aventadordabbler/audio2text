@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     database_path: Path | None = None
     diarization_model_dir: Path = Path("models/diarization")
     diarization_segmentation_dir: Path = Path("models/pyannote/segmentation-3.0")
-    diarization_workers: int = Field(default=2, ge=1, le=8)
+    diarization_max_workers: int = Field(default=8, ge=1, le=16)
     diarization_threads: int = Field(default=2, ge=1, le=32)
     diarization_batch_size: int = Field(default=32, ge=1, le=128)
     diarization_timeout_seconds: float = Field(default=120, ge=5, le=1800)

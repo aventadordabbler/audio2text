@@ -73,6 +73,17 @@ class ModelWorker:
             raise WorkerError("说话人识别模型加载失败，请检查模型与工作进程日志。")
         self.model_tag = ready["model_tag"]
 
+    async def ensure_started(self):
+        async with self.lock:
+            if self.process is not None and self.process.returncode is None:
+                return
+            await self._stop()
+            try:
+                await self._start()
+            except BaseException:
+                await self._stop()
+                raise
+
     async def request(self, payload):
         async with self.lock:
             try:

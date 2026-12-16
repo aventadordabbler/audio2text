@@ -27,20 +27,28 @@ class DiarizationService:
         self.store, self.models, self.minutes = store, models, minutes
         self.settings, self.events, self.system_settings = settings, events, system_settings
         self.stage_summaries = stage_summaries
-        self.workers = [worker_factory() if worker_factory else ModelWorker(settings)
-                        for _ in range(settings.diarization_workers)]
-        self.available_workers = asyncio.Queue()
-        for worker in self.workers:
-            self.available_workers.put_nowait(worker)
+        self.worker_factory = worker_factory
+        self.max_workers = settings.diarization_max_workers
+        self.task_queue = asyncio.Queue()
+        self.workers = []
+        self.worker_tasks = {}
+        self.pool_condition = asyncio.Condition()
+        self.dispatcher = None
         self.live = {}
         self.finalizers = {}
         self.dirty = set()
         self.closed = False
         self.jobs = ProcessingJobs(store)
         self.finish_lock = asyncio.Lock()
-        self.final_slots = asyncio.Semaphore(settings.diarization_workers)
+        self.final_slots = asyncio.Semaphore(self.max_workers)
         self.timers = {}
         self.next_run = {}
+
+    def _new_worker(self):
+        return self.worker_factory() if self.worker_factory else ModelWorker(self.settings)
+
+    def readiness(self):
+        return (self.worker_factory() if self.worker_factory else ModelWorker(self.settings)).readiness()
 
     def _voiceprint_candidates(self, meeting):
         configured = {
@@ -58,11 +66,83 @@ class DiarizationService:
         return scoped or self.store.list_voiceprints()
 
     async def request(self, payload):
-        worker = await self.available_workers.get()
+        future = asyncio.get_running_loop().create_future()
+        async with self.pool_condition:
+            if self.closed:
+                raise RuntimeError("说话人识别服务已关闭")
+            self.task_queue.put_nowait((payload, future))
+            self.pool_condition.notify_all()
         try:
-            return await worker.request(payload)
+            return await future
+        except asyncio.CancelledError:
+            if not future.done():
+                future.cancel()
+            raise
+
+    @staticmethod
+    async def _ensure_worker_started(worker):
+        ensure_started = getattr(worker, "ensure_started", None)
+        if ensure_started is not None:
+            await ensure_started()
+
+    async def _dispatch_loop(self):
+        while True:
+            async with self.pool_condition:
+                if self.closed:
+                    return
+                while self.task_queue.empty() or len(self.workers) >= self.max_workers:
+                    await self.pool_condition.wait()
+                    if self.closed:
+                        return
+                while not self.task_queue.empty() and len(self.workers) < self.max_workers:
+                    worker = self._new_worker()
+                    self.workers.append(worker)
+                    task = asyncio.create_task(self._worker_loop(worker))
+                    self.worker_tasks[worker] = task
+
+    async def _worker_loop(self, worker):
+        current = None
+        try:
+            while True:
+                async with self.pool_condition:
+                    if self.closed or self.task_queue.empty():
+                        return
+                    current = self.task_queue.get_nowait()
+                payload, future = current
+                if future.cancelled():
+                    self.task_queue.task_done()
+                    current = None
+                    continue
+                try:
+                    await self._ensure_worker_started(worker)
+                    result = await worker.request(payload)
+                    if not future.done():
+                        future.set_result(result)
+                except asyncio.CancelledError:
+                    if not future.done():
+                        future.cancel()
+                    raise
+                except BaseException as exc:
+                    if not future.done():
+                        future.set_exception(exc)
+                    return
+                finally:
+                    self.task_queue.task_done()
+                    current = None
         finally:
-            self.available_workers.put_nowait(worker)
+            if current is not None:
+                _, future = current
+                if not future.done():
+                    future.cancel()
+                self.task_queue.task_done()
+            try:
+                await worker.close()
+            finally:
+                async with self.pool_condition:
+                    if worker in self.workers:
+                        self.workers.remove(worker)
+                    self.worker_tasks.pop(worker, None)
+                    self.pool_condition.notify_all()
 
     async def embed(self, directory, samples):
         return await self.request({"type": "embed", "directory": str(directory.resolve()), "samples": samples})
@@ -165,7 +245,7 @@ class DiarizationService:
 
     async def _live(self, meeting_id):
         try:
-            if error := self.workers[0].readiness():
+            if error := self.readiness():
                 self.next_run[meeting_id] = time.monotonic() + 30
                 await self._status(meeting_id, "unavailable", error)
                 return
@@ -192,6 +272,7 @@ class DiarizationService:
             self.dirty.discard(meeting_id)
 
     async def start(self):
+        self.dispatcher = asyncio.create_task(self._dispatch_loop())
         for job in await asyncio.to_thread(self.jobs.recover):
             meeting_id = job["meeting_id"]
             if job["status"] == "queued":
@@ -242,7 +323,7 @@ class DiarizationService:
                 async with asyncio.timeout(self._final_timeout_seconds(
                     audio.samples if audio is not None else 0
                 )):
-                    if error := self.workers[0].readiness():
+                    if error := self.readiness():
                         raise WorkerError(error)
                     if not await self._correct(meeting_id):
                         raise WorkerError("未生成有效的说话人时间线，请检查音频内容或模型配置。")
@@ -255,7 +336,7 @@ class DiarizationService:
         except Exception as exc:
             logger.warning("Diarization finalization failed for %s: %s", meeting_id, type(exc).__name__)
             message = str(exc) if isinstance(exc, WorkerError) else "说话人校正未完成，已保留原转写，可重试。"
-            status = "unavailable" if self.workers[0].readiness() else "failed"
+            status = "unavailable" if self.readiness() else "failed"
             await asyncio.to_thread(self.jobs.set, meeting_id, status, message)
             await self._status(meeting_id, status, message)
         if completed and self.stage_summaries:
@@ -343,7 +424,7 @@ class DiarizationService:
         try:
             async with self.final_slots:
                 await self._status(meeting_id, "running")
-                if error := self.workers[0].readiness():
+                if error := self.readiness():
                     await self._status(meeting_id, "unavailable", error)
                     return False
                 audio = await asyncio.to_thread(read_audio_summary, self.store.directory(meeting_id))
@@ -364,6 +445,10 @@ class DiarizationService:
 
     async def close(self):
         self.closed = True
+        async with self.pool_condition:
+            self.pool_condition.notify_all()
+        if self.dispatcher:
+            self.dispatcher.cancel()
         for timer in self.timers.values():
             timer.cancel()
         self.timers.clear()
@@ -371,4 +456,16 @@ class DiarizationService:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(*(w.close() for w in self.workers))
+        worker_tasks = [*self.worker_tasks.values()]
+        for task in worker_tasks:
+            task.cancel()
+        await asyncio.gather(*worker_tasks, return_exceptions=True)
+        while not self.task_queue.empty():
+            _, future = self.task_queue.get_nowait()
+            if not future.done():
+                future.cancel()
+            self.task_queue.task_done()
+        if self.dispatcher:
+            await asyncio.gather(self.dispatcher, return_exceptions=True)
+            self.dispatcher = None
+        await asyncio.gather(*(w.close() for w in self.workers), return_exceptions=True)

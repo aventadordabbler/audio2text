@@ -515,7 +515,7 @@ def create_app(
 
     @app.get("/api/diarization/status")
     def diarization_status(request: Request):
-        error = diarization.workers[0].readiness()
+        error = diarization.readiness()
         return {"available": error is None, "error": error or ""}
 
     @app.get("/api/voiceprints")

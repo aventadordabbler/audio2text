@@ -792,7 +792,7 @@ async def test_chunked_multiple_audio_files_create_one_combined_meeting(tmp_path
 async def test_missing_speaker_models_preserves_transcription_until_manual_summary(tmp_path):
     stage_summary = StageSummary()
     app = build(tmp_path, stage_summary=stage_summary, stage_summary_window_seconds=10)
-    app.state.diarization_service.workers[0].readiness = lambda: "缺少本地说话人模型"
+    app.state.diarization_service.readiness = lambda: "缺少本地说话人模型"
     async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         await login(client)
         meeting = await settled(client, (await imported(client)).json()["id"])

@@ -2,11 +2,13 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
 
 from app.audio import SpeechSession, StreamOptions
+from app.config import Settings
 from app.diarization.clustering import cluster_file
 from app.diarization.finalize import global_timeline, label_document
 from app.diarization.models import Models, cuda_device
@@ -364,6 +366,78 @@ def test_endpoint_pause_fixture_keeps_two_asr_segments():
     finals = [event for event in asyncio.run(run()) if event["type"] == "final"]
     assert len(finals) == sample["expected_final_segments"]
     assert finals[0]["end_ms"] < finals[1]["start_ms"] + 100
+
+
+class PoolWorker:
+    def __init__(self, gate, instances):
+        self.gate = gate
+        self.instances = instances
+        self.started = False
+        self.closed = False
+        instances.append(self)
+
+    def readiness(self):
+        return None
+
+    async def ensure_started(self):
+        self.started = True
+
+    async def request(self, payload):
+        self.started = True
+        await self.gate.wait()
+        return payload
+
+    async def close(self):
+        self.closed = True
+
+
+async def wait_for_pool(predicate):
+    for _ in range(100):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition was not reached")
+
+
+def test_diarization_worker_limit_is_configured_by_max_workers():
+    configured = Settings(_env_file=None, diarization_max_workers=4)
+    assert configured.diarization_max_workers == 4
+
+    try:
+        Settings(_env_file=None, diarization_max_workers=0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("maximum worker count must be positive")
+
+
+def test_diarization_task_queue_scales_workers_to_max_and_zero(tmp_path):
+    async def run():
+        gate = asyncio.Event()
+        instances = []
+        store = MeetingStore(tmp_path / "meetings.sqlite3")
+        settings = SimpleNamespace(diarization_max_workers=2)
+        service = DiarizationService(
+            store, object(), object(), settings, SimpleNamespace(publish=lambda *_args: None),
+            worker_factory=lambda: PoolWorker(gate, instances),
+        )
+
+        await service.start()
+        assert instances == []
+
+        tasks = [asyncio.create_task(service.request({"request": index})) for index in range(3)]
+        await wait_for_pool(lambda: len(instances) == 2)
+        assert len(service.workers) == 2
+        await asyncio.sleep(0)
+        assert not tasks[2].done()
+
+        gate.set()
+        await asyncio.gather(*tasks)
+        await wait_for_pool(lambda: not service.workers)
+        assert all(worker.closed for worker in instances)
+        await service.close()
+
+    asyncio.run(run())
 
 
 def test_track_reorder_preserves_two_registered_identities(tmp_path):

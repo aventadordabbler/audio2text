@@ -17,7 +17,7 @@ from ..config import Settings
 
 
 async def benchmark(args, concurrency, settings):
-    workers = [ModelWorker(settings) for _ in range(settings.diarization_workers)]
+    workers = [ModelWorker(settings) for _ in range(settings.diarization_max_workers)]
     pool = asyncio.Queue()
     for worker in workers:
         if error := worker.readiness():
