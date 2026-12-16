@@ -73,8 +73,9 @@ export function CreateMeetingDialog({
   const [files, setFiles] = useState([]);
   const [language, setLanguage] = useState(initialLanguage);
   const [meetingLevel, setMeetingLevel] = useState("公开");
-  const [echoCancellationEnabled, setEchoCancellationEnabled] = useState(false);
-  const [echoDelayMs, setEchoDelayMs] = useState("");
+  const [realtimeEchoCancellationEnabled, setRealtimeEchoCancellationEnabled] = useState(false);
+  const [offlineEchoCancellationEnabled, setOfflineEchoCancellationEnabled] = useState(false);
+  const [offlineEchoDelayMs, setOfflineEchoDelayMs] = useState("");
   const [minutesFormatId, setMinutesFormatId] = useState("default");
   const [keySpeakerIds, setKeySpeakerIds] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -86,8 +87,9 @@ export function CreateMeetingDialog({
       setFiles([]);
       setLanguage(initialLanguage);
       setMeetingLevel("公开");
-      setEchoCancellationEnabled(false);
-      setEchoDelayMs("");
+      setRealtimeEchoCancellationEnabled(false);
+      setOfflineEchoCancellationEnabled(false);
+      setOfflineEchoDelayMs("");
       setMinutesFormatId(minutesFormats.find((item) => item.is_default)?.id || minutesFormats[0]?.id || "default");
       setKeySpeakerIds([]);
       setError("");
@@ -96,8 +98,8 @@ export function CreateMeetingDialog({
   async function submit(event) {
     event.preventDefault();
     if (!title.trim() || busy || (source === "wav" && !files.length)) return;
-    const parsedEchoDelayMs = Number.parseInt(echoDelayMs, 10);
-    if (echoCancellationEnabled && (!Number.isInteger(parsedEchoDelayMs) || parsedEchoDelayMs < 1 || parsedEchoDelayMs > 2000)) {
+    const parsedEchoDelayMs = Number.parseInt(offlineEchoDelayMs, 10);
+    if (source === "wav" && offlineEchoCancellationEnabled && (!Number.isInteger(parsedEchoDelayMs) || parsedEchoDelayMs < 1 || parsedEchoDelayMs > 2000)) {
       setError("回声传播延时须为 1–2000 毫秒。");
       return;
     }
@@ -112,8 +114,8 @@ export function CreateMeetingDialog({
         minutesFormatId,
         keySpeakerIds,
         meetingLevel,
-        echoCancellationEnabled,
-        parsedEchoDelayMs,
+        source === "recording" ? realtimeEchoCancellationEnabled : offlineEchoCancellationEnabled,
+        source === "wav" && offlineEchoCancellationEnabled ? parsedEchoDelayMs : null,
       );
       onOpenChange(false);
     } catch (error) {
@@ -209,20 +211,27 @@ export function CreateMeetingDialog({
           <details className="advanced-options">
             <summary>高级选项</summary>
             <div className="advanced-options-content">
-              <div className="form-field echo-cancellation-field">
+              {source === "recording" && <div className="form-field echo-cancellation-field">
                 <label className="system-settings-toggle">
                   <span>
-                    <strong>启用回声消除</strong>
-                    <small>离线导入使用 WPE，实时录音请求浏览器回声消除。</small>
+                    <strong>实时录音回声消除</strong>
                   </span>
-                  <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={busy} aria-label="启用回声消除" />
+                  <Switch checked={realtimeEchoCancellationEnabled} onCheckedChange={setRealtimeEchoCancellationEnabled} disabled={busy} aria-label="实时录音回声消除" />
                 </label>
-                {echoCancellationEnabled && <Label className="form-field">
+              </div>}
+              {source === "wav" && <div className="form-field echo-cancellation-field">
+                <label className="system-settings-toggle">
+                  <span>
+                    <strong>离线音频回声处理</strong>
+                  </span>
+                  <Switch checked={offlineEchoCancellationEnabled} onCheckedChange={setOfflineEchoCancellationEnabled} disabled={busy} aria-label="离线音频回声处理" />
+                </label>
+                {offlineEchoCancellationEnabled && <Label className="form-field">
                   <span>回声传播延时（毫秒）</span>
-                  <Input type="number" min="1" max="2000" step="1" value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={busy} required />
+                  <Input type="number" min="1" max="2000" step="1" value={offlineEchoDelayMs} onChange={(event) => setOfflineEchoDelayMs(event.target.value)} disabled={busy} required />
                   <small>填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</small>
                 </Label>}
-              </div>
+              </div>}
               <div className="form-field">
                 <span>重点人员（可选）</span>
                 {voiceprints.length ? <details className="key-speaker-dropdown">

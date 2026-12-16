@@ -378,12 +378,12 @@ async def test_key_speakers_are_snapshotted_and_carried_through_import(tmp_path)
 
         created = await client.post("/api/meetings", json={
             "title": "实时重点会议", "key_speaker_ids": [voiceprint_id],
-            "echo_cancellation_enabled": True, "echo_delay_ms": 120,
+            "echo_cancellation_enabled": True,
         })
         assert created.status_code == 201, created.text
         assert created.json()["key_speakers"] == [{"voiceprint_id": voiceprint_id, "name": "重点人员", "status": "not_detected"}]
         assert created.json()["echo_cancellation_enabled"] is True
-        assert created.json()["echo_delay_ms"] == 120
+        assert created.json()["echo_delay_ms"] is None
 
         started = await client.post("/api/meetings/import/chunked", json={
             "title": "分片重点会议", "key_speaker_ids": [voiceprint_id],
@@ -902,12 +902,15 @@ def test_wpe_dereverberation_does_not_erase_stationary_audio():
 
 def test_meeting_echo_settings_are_validated_and_persisted(tmp_path):
     store = MeetingStore(tmp_path / "meetings.sqlite3")
-    enabled = store.create("启用回声消除", echo_cancellation_enabled=True, echo_delay_ms=120)
+    realtime = store.create("实时回声消除", echo_cancellation_enabled=True)
+    offline = store.create("离线回声处理", echo_cancellation_enabled=True, echo_delay_ms=120, import_pending=True)
     disabled = store.create("关闭回声消除", echo_cancellation_enabled=False, echo_delay_ms=120)
 
-    assert enabled["echo_cancellation_enabled"] is True
-    assert enabled["echo_delay_ms"] == 120
+    assert realtime["echo_cancellation_enabled"] is True
+    assert realtime["echo_delay_ms"] is None
+    assert offline["echo_cancellation_enabled"] is True
+    assert offline["echo_delay_ms"] == 120
     assert disabled["echo_cancellation_enabled"] is False
     assert disabled["echo_delay_ms"] is None
     with pytest.raises(MeetingError, match="回声传播延时"):
-        store.create("缺少延时", echo_cancellation_enabled=True)
+        store.create("缺少离线延时", echo_cancellation_enabled=True, import_pending=True)

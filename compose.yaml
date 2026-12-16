@@ -1,6 +1,6 @@
 services:
   app:
-    image: registry.neuro.com/library/audio2text:1.1.0
+    image: registry.neuro.com/library/audio2text:1.2.0
     profiles: [app]
     container_name: audio2text-server
     restart: unless-stopped

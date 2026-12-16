@@ -40,8 +40,9 @@ export function CreateMeetingDialog({
   const [files, setFiles] = useState<File[]>([])
   const [language, setLanguage] = useState("auto")
   const [meetingLevel, setMeetingLevel] = useState("公开")
-  const [echoCancellationEnabled, setEchoCancellationEnabled] = useState(false)
-  const [echoDelayMs, setEchoDelayMs] = useState("")
+  const [realtimeEchoCancellationEnabled, setRealtimeEchoCancellationEnabled] = useState(false)
+  const [offlineEchoCancellationEnabled, setOfflineEchoCancellationEnabled] = useState(false)
+  const [offlineEchoDelayMs, setOfflineEchoDelayMs] = useState("")
   const [minutesFormatId, setMinutesFormatId] = useState("default")
   const [keySpeakerIds, setKeySpeakerIds] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
@@ -54,8 +55,9 @@ export function CreateMeetingDialog({
       setFiles([])
       setLanguage("auto")
       setMeetingLevel("公开")
-      setEchoCancellationEnabled(false)
-      setEchoDelayMs("")
+      setRealtimeEchoCancellationEnabled(false)
+      setOfflineEchoCancellationEnabled(false)
+      setOfflineEchoDelayMs("")
       setMinutesFormatId(minutesFormats.find((item) => item.is_default)?.id || minutesFormats[0]?.id || "default")
       setKeySpeakerIds([])
       setUploadProgress(null)
@@ -70,8 +72,8 @@ export function CreateMeetingDialog({
       return
     }
     if (source === "wav" && !files.length) return
-    const parsedEchoDelayMs = Number.parseInt(echoDelayMs, 10)
-    if (echoCancellationEnabled && (!Number.isInteger(parsedEchoDelayMs) || parsedEchoDelayMs < 1 || parsedEchoDelayMs > 2000)) {
+    const parsedEchoDelayMs = Number.parseInt(offlineEchoDelayMs, 10)
+    if (source === "wav" && offlineEchoCancellationEnabled && (!Number.isInteger(parsedEchoDelayMs) || parsedEchoDelayMs < 1 || parsedEchoDelayMs > 2000)) {
       setError("回声传播延时须为 1–2000 毫秒。")
       return
     }
@@ -79,7 +81,7 @@ export function CreateMeetingDialog({
     setError("")
     try {
       const result = source === "wav"
-        ? await importWav(files, title.trim(), language, minutesFormatId, (completed, total) => setUploadProgress({ completed, total }), keySpeakerIds, meetingLevel, echoCancellationEnabled, parsedEchoDelayMs)
+        ? await importWav(files, title.trim(), language, minutesFormatId, (completed, total) => setUploadProgress({ completed, total }), keySpeakerIds, meetingLevel, offlineEchoCancellationEnabled, offlineEchoCancellationEnabled ? parsedEchoDelayMs : null)
         : await api<Meeting>("/api/meetings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -89,8 +91,8 @@ export function CreateMeetingDialog({
           meeting_level: meetingLevel,
           minutes_format_id: minutesFormatId,
           key_speaker_ids: keySpeakerIds,
-          echo_cancellation_enabled: echoCancellationEnabled,
-          echo_delay_ms: echoCancellationEnabled ? parsedEchoDelayMs : null,
+          echo_cancellation_enabled: realtimeEchoCancellationEnabled,
+          echo_delay_ms: null,
         }),
       })
       const meeting = "meeting" in result ? result.meeting : result
@@ -206,17 +208,23 @@ export function CreateMeetingDialog({
               <details className="rounded-lg border border-border/70 bg-muted/30 p-3.5">
                 <summary className="cursor-pointer text-sm font-medium">高级选项</summary>
                 <div className="mt-4 space-y-5">
-                  <div className="space-y-3">
+                  {source === "recording" && <div className="space-y-3">
                     <label className="flex items-center justify-between gap-4">
-                      <span><strong className="block text-sm font-medium">启用回声消除</strong><small className="mt-1 block text-xs leading-5 text-muted-foreground">离线导入使用 WPE，实时录音请求浏览器回声消除。</small></span>
-                      <Switch checked={echoCancellationEnabled} onCheckedChange={setEchoCancellationEnabled} disabled={submitting} aria-label="启用回声消除" />
+                      <span><strong className="block text-sm font-medium">实时录音回声消除</strong></span>
+                      <Switch checked={realtimeEchoCancellationEnabled} onCheckedChange={setRealtimeEchoCancellationEnabled} disabled={submitting} aria-label="实时录音回声消除" />
                     </label>
-                    {echoCancellationEnabled && <div className="space-y-2">
+                  </div>}
+                  {source === "wav" && <div className="space-y-3">
+                    <label className="flex items-center justify-between gap-4">
+                      <span><strong className="block text-sm font-medium">离线音频回声处理</strong></span>
+                      <Switch checked={offlineEchoCancellationEnabled} onCheckedChange={setOfflineEchoCancellationEnabled} disabled={submitting} aria-label="离线音频回声处理" />
+                    </label>
+                    {offlineEchoCancellationEnabled && <div className="space-y-2">
                       <Label htmlFor="echo-delay-input">回声传播延时（毫秒）</Label>
-                      <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={echoDelayMs} onChange={(event) => setEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
+                      <Input id="echo-delay-input" type="number" min={1} max={2000} step={1} value={offlineEchoDelayMs} onChange={(event) => setOfflineEchoDelayMs(event.target.value)} disabled={submitting} required className="h-11" />
                       <p className="text-xs leading-5 text-muted-foreground">填写扬声器声音传播到录音麦克风的实际延时，范围为 1–2000 毫秒。</p>
                     </div>}
-                  </div>
+                  </div>}
                   <div className="space-y-2.5">
                     <Label>重点人员（可选）</Label>
                     {voiceprints.length ? <DropdownMenu>

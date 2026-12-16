@@ -289,7 +289,10 @@ class MeetingStore:
                 raise MeetingError("会议等级无效", 422)
             if type(echo_cancellation_enabled) is not bool:
                 raise MeetingError("回声消除开关无效", 422)
-            if echo_cancellation_enabled:
+            requires_echo_delay = imported_audio is not None or import_pending
+            if not echo_cancellation_enabled:
+                echo_delay_ms = None
+            elif requires_echo_delay:
                 if type(echo_delay_ms) is not int or not ECHO_DELAY_MIN_MS <= echo_delay_ms <= ECHO_DELAY_MAX_MS:
                     raise MeetingError(f"回声传播延时须为 {ECHO_DELAY_MIN_MS}–{ECHO_DELAY_MAX_MS} 毫秒", 422)
             else:
