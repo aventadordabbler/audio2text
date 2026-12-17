@@ -416,7 +416,7 @@ def test_diarization_task_queue_scales_workers_to_max_and_zero(tmp_path):
         gate = asyncio.Event()
         instances = []
         store = MeetingStore(tmp_path / "meetings.sqlite3")
-        settings = SimpleNamespace(diarization_max_workers=2)
+        settings = SimpleNamespace(diarization_max_workers=2, diarization_worker_idle_timeout_seconds=0)
         service = DiarizationService(
             store, object(), object(), settings, SimpleNamespace(publish=lambda *_args: None),
             worker_factory=lambda: PoolWorker(gate, instances),
@@ -435,6 +435,36 @@ def test_diarization_task_queue_scales_workers_to_max_and_zero(tmp_path):
         await asyncio.gather(*tasks)
         await wait_for_pool(lambda: not service.workers)
         assert all(worker.closed for worker in instances)
+        await service.close()
+
+    asyncio.run(run())
+
+
+def test_diarization_worker_reuses_process_until_idle_timeout(tmp_path):
+    async def run():
+        gate = asyncio.Event()
+        gate.set()
+        instances = []
+        store = MeetingStore(tmp_path / "meetings.sqlite3")
+        settings = SimpleNamespace(diarization_max_workers=2, diarization_worker_idle_timeout_seconds=0.05)
+        service = DiarizationService(
+            store, object(), object(), settings, SimpleNamespace(publish=lambda *_args: None),
+            worker_factory=lambda: PoolWorker(gate, instances),
+        )
+
+        await service.start()
+        await service.request({"request": 1})
+        await wait_for_pool(lambda: len(service.idle_workers) == 1)
+        await service.request({"request": 2})
+        assert len(instances) == 1
+        assert not instances[0].closed
+
+        await asyncio.sleep(0.08)
+        await wait_for_pool(lambda: not service.workers)
+        assert instances[0].closed
+
+        await service.request({"request": 3})
+        assert len(instances) == 2
         await service.close()
 
     asyncio.run(run())

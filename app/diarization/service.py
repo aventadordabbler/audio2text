@@ -29,9 +29,11 @@ class DiarizationService:
         self.stage_summaries = stage_summaries
         self.worker_factory = worker_factory
         self.max_workers = settings.diarization_max_workers
+        self.worker_idle_timeout_seconds = getattr(settings, "diarization_worker_idle_timeout_seconds", 30)
         self.task_queue = asyncio.Queue()
         self.workers = []
         self.worker_tasks = {}
+        self.idle_workers = set()
         self.pool_condition = asyncio.Condition()
         self.dispatcher = None
         self.live = {}
@@ -90,13 +92,23 @@ class DiarizationService:
             async with self.pool_condition:
                 if self.closed:
                     return
-                while self.task_queue.empty() or len(self.workers) >= self.max_workers:
+                while (
+                    self.task_queue.empty()
+                    or len(self.workers) >= self.max_workers
+                    or self.task_queue.qsize() <= len(self.idle_workers)
+                ):
                     await self.pool_condition.wait()
                     if self.closed:
                         return
-                while not self.task_queue.empty() and len(self.workers) < self.max_workers:
+                while (
+                    not self.task_queue.empty()
+                    and len(self.workers) < self.max_workers
+                    and self.task_queue.qsize() > len(self.idle_workers)
+                ):
                     worker = self._new_worker()
                     self.workers.append(worker)
+                    # Reserve this worker so the dispatcher does not create a duplicate.
+                    self.idle_workers.add(worker)
                     task = asyncio.create_task(self._worker_loop(worker))
                     self.worker_tasks[worker] = task
 
@@ -105,9 +117,23 @@ class DiarizationService:
         try:
             while True:
                 async with self.pool_condition:
-                    if self.closed or self.task_queue.empty():
+                    if self.closed:
                         return
+                    if self.task_queue.empty():
+                        self.idle_workers.add(worker)
+                        try:
+                            await asyncio.wait_for(
+                                self.pool_condition.wait(), self.worker_idle_timeout_seconds
+                            )
+                        except TimeoutError:
+                            return
+                        finally:
+                            self.idle_workers.discard(worker)
+                        if self.closed or self.task_queue.empty():
+                            continue
                     current = self.task_queue.get_nowait()
+                    self.idle_workers.discard(worker)
+                    self.pool_condition.notify_all()
                 payload, future = current
                 if future.cancelled():
                     self.task_queue.task_done()
@@ -139,6 +165,7 @@ class DiarizationService:
                 await worker.close()
             finally:
                 async with self.pool_condition:
+                    self.idle_workers.discard(worker)
                     if worker in self.workers:
                         self.workers.remove(worker)
                     self.worker_tasks.pop(worker, None)

@@ -212,6 +212,7 @@ docker compose --profile app --profile asr --profile llm ps
 | DIARIZATION_MODEL_DIR | models/diarization | 宿主机说话人模型目录，挂载到容器 /app/models/diarization。 |
 | DIARIZATION_SEGMENTATION_DIR | models/pyannote/segmentation-3.0 | 宿主机 segmentation 模型目录，挂载到容器 /app/models/pyannote/segmentation-3.0。 |
 | DIARIZATION_MAX_WORKERS | 2 | 说话人池允许的最大 worker 进程数。 |
+| DIARIZATION_WORKER_IDLE_TIMEOUT_SECONDS | 30 | worker 空闲后保留模型进程的秒数，设为 0 时立即释放。 |
 | DIARIZATION_THREADS | 2 | 每个说话人工作者使用的线程数。 |
 | DIARIZATION_BATCH_SIZE | 32 | 离线说话人模型的 GPU 批大小。 |
 | DIARIZATION_TIMEOUT_SECONDS | 600 | 单次说话人处理超时时间，单位秒。 |

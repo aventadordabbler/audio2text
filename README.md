@@ -247,6 +247,7 @@ Windows 标准版（Electron 35.7.5）安装包和便携版使用 `npm run dist:
 | `DIARIZATION_MODEL_DIR` | `models/diarization` | CAM++、FSMN-VAD 权重目录 |
 | `DIARIZATION_SEGMENTATION_DIR` | `models/pyannote/segmentation-3.0` | segmentation 权重目录 |
 | `DIARIZATION_MAX_WORKERS` | `2` | 说话人池允许的最大 worker 进程数 |
+| `DIARIZATION_WORKER_IDLE_TIMEOUT_SECONDS` | `30` | worker 空闲后保留模型进程的秒数，设为 `0` 时立即释放 |
 | `DIARIZATION_THREADS` | `2` | 每个工作者的推理线程数 |
 | `DIARIZATION_BATCH_SIZE` | `32` | 离线说话人模型的 GPU 批大小 |
 | `AUDIO_IMPORT_MAX_BYTES` | `5368709120` | 单个 WAV/MP3 上传大小上限（5 GiB） |
