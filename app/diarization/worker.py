@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import sys
 
+from .device import device_error
+
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +27,8 @@ class ModelWorker:
         self.model_tag = None
 
     def readiness(self):
+        if error := device_error(getattr(self.settings, "diarization_device", "auto")):
+            return error
         root = self.settings.diarization_model_dir.resolve()
         required = ["campplus/campplus_cn_en_common.pt", "fsmn/config.yaml", "fsmn/model.pt", "fsmn/am.mvn"]
         missing = [name for name in required if not (root / name).is_file()]
@@ -61,6 +65,7 @@ class ModelWorker:
             "--segmentation-dir", str(self.settings.diarization_segmentation_dir.resolve()),
             "--threads", str(self.settings.diarization_threads),
             "--batch-size", str(self.settings.diarization_batch_size),
+            "--device", getattr(self.settings, "diarization_device", "auto"),
             cwd=ROOT, env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             limit=4 * 1024 * 1024)

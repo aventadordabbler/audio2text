@@ -316,10 +316,30 @@ class DiarizationService:
             if meeting["status"] != "ended":
                 raise MeetingError("请先结束会议，再校正说话人")
             if await asyncio.to_thread(self.jobs.queue, meeting_id, retry):
+                if retry:
+                    await self.reset_for_retry(meeting_id)
                 if timer := self.timers.pop(meeting_id, None):
                     timer.cancel()
                 await self._status(meeting_id, "queued")
                 self._schedule(meeting_id)
+
+    @staticmethod
+    def _clear_diarization_files(directory):
+        for name in (
+            "speaker-state.json",
+            "speaker-features.jsonl",
+            "speaker-timeline.jsonl",
+            "speaker-timeline.tmp",
+            "speaker-corrections.json",
+        ):
+            (directory / name).unlink(missing_ok=True)
+
+    async def reset_for_retry(self, meeting_id):
+        directory = self.store.directory(meeting_id)
+        await asyncio.to_thread(self._clear_diarization_files, directory)
+        event = await asyncio.to_thread(self.store.transcript(meeting_id).reset_speakers)
+        if event and self.events:
+            self.events.publish(meeting_id, event)
 
     def _schedule(self, meeting_id):
         if meeting_id not in self.finalizers:
@@ -425,10 +445,9 @@ class DiarizationService:
                         number += 1
                 elif segment != original[segment["segment_id"]]:
                     changed.append(segment)
-            names = {key: value for key, value in names.items() if document["speakers"].get(key) != value}
-            if changed or removed or names:
+            if changed or removed or names or document["speakers"] != names:
                 event = await asyncio.to_thread(transcript.update, segments=changed, remove=removed,
-                    speakers=names, expected_revision=document["revision"])
+                    speakers=names, expected_revision=document["revision"], replace_speakers=True)
                 if event is None:
                     raise WorkerError("校正时转写版本发生变化，请重试。")
                 self.events.publish(meeting_id, event)

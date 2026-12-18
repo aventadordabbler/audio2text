@@ -621,6 +621,10 @@ class MeetingStore:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM meetings WHERE department_id = ? LIMIT 1", (department_id,)).fetchone():
                 raise MeetingError("该部门已有会议记录，不能删除")
+            if db.execute("SELECT 1 FROM users WHERE department_id = ? LIMIT 1", (department_id,)).fetchone():
+                raise MeetingError("该部门仍有用户，不能删除")
+            if db.execute("SELECT 1 FROM voiceprints WHERE department_id = ? LIMIT 1", (department_id,)).fetchone():
+                raise MeetingError("该部门仍有声纹记录，不能删除")
             if not db.execute("DELETE FROM departments WHERE id = ?", (department_id,)).rowcount:
                 raise MeetingError("部门不存在", 404)
 
@@ -681,7 +685,8 @@ class MeetingStore:
                 row = self._require(db, meeting_id, None, user_id)
                 if row["status"] not in {"created", "ended"}:
                     raise MeetingError("只能删除未开始或已结束的会议")
-                if db.execute("SELECT 1 FROM meeting_imports WHERE meeting_id = ? AND status IN ('queued', 'running')", (meeting_id,)).fetchone():
+                if db.execute("""SELECT 1 FROM meeting_imports
+                    WHERE meeting_id = ? AND status IN ('queued', 'running') AND stage != 'initializing'""", (meeting_id,)).fetchone():
                     raise MeetingError("正在处理导入音频，请完成后再删除会议")
                 if db.execute("SELECT 1 FROM meeting_minutes WHERE meeting_id = ? AND status = 'generating'", (meeting_id,)).fetchone():
                     raise MeetingError("纪要正在生成，请完成后再删除")

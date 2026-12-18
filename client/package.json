@@ -1,7 +1,7 @@
 {
   "name": "meeting-assistant",
   "productName": "Meeting Assistant",
-  "version": "1.2.0",
+  "version": "1.2.2",
   "description": "meeting assistant with live transcript, summaries, and minutes generation.",
   "private": true,
   "type": "module",

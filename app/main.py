@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 from pathlib import Path
+import shutil
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -322,14 +323,17 @@ def create_app(
 
     @app.get("/api/model-configs")
     def list_model_configs(request: Request) -> list[dict[str, Any]]:
+        require_admin(request)
         return models.list()
 
     @app.put("/api/model-configs/{kind}")
     def save_model_config(kind: ModelKind, payload: ModelConfigInput, request: Request) -> dict[str, Any]:
+        require_admin(request)
         return models.save(kind, payload)
 
     @app.post("/api/model-configs/{kind}/test", response_model=ModelProbeResult)
     async def test_model_config(kind: ModelKind, payload: ModelConfigInput, request: Request) -> ModelProbeResult:
+        require_admin(request)
         config = await asyncio.to_thread(models.resolve_draft, kind, payload)
         return await probe_model(config)
 
@@ -418,7 +422,7 @@ def create_app(
 
     @app.post("/api/meetings/{meeting_id}/import/retry", status_code=202)
     async def retry_import(meeting_id: str, request: Request) -> dict[str, Any]:
-        if store.get(meeting_id, request.state.user["id"]) is None:
+        if store.get(meeting_id, meeting_user_id(request)) is None:
             raise HTTPException(404, "会议不存在")
         return await audio_imports.retry(meeting_id)
 
@@ -502,10 +506,13 @@ def create_app(
         user_id = meeting_user_id(request)
         if store.get(meeting_id, user_id) is None:
             raise HTTPException(404, "会议不存在")
-        async with audio_imports.lock, diarization.finish_lock, minutes._lock:
+        async with audio_imports.chunk_lock, audio_imports.lock, diarization.finish_lock, minutes._lock:
             if meeting_id in diarization.live or meeting_id in diarization.finalizers:
                 raise MeetingError("正在处理说话人，请完成后再删除")
             await asyncio.to_thread(store.delete, meeting_id, user_id)
+            upload = audio_imports._chunk_upload_for_meeting(meeting_id, user_id)
+            if upload:
+                shutil.rmtree(upload[0], ignore_errors=True)
             if timer := diarization.timers.pop(meeting_id, None):
                 timer.cancel()
             diarization.dirty.discard(meeting_id)

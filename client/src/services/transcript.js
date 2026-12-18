@@ -18,17 +18,21 @@ export function applyTranscriptEvent(meeting, event) {
     (meeting.segments || []).filter((s) => !removed.has(s.segment_id))
       .map((s) => [s.segment_id, s]),
   );
+  if (event.reset_speakers) {
+    for (const segment of segments.values())
+      segments.set(segment.segment_id, { ...segment, speaker_ids: [], speaker_status: "pending", speaker_turns: [] });
+  }
   for (const segment of event.upsert_segments || [])
     segments.set(segment.segment_id, segment);
   const ordered = [...segments.values()].sort(
     (a, b) => a.start_ms - b.start_ms || a.segment_id - b.segment_id,
   );
-  const changed = Boolean(event.upsert_segments?.length || event.remove_segment_ids?.length || Object.keys(event.speakers || {}).length);
+  const changed = Boolean(event.upsert_segments?.length || event.remove_segment_ids?.length || event.reset_speakers || event.replace_speakers || Object.keys(event.speakers || {}).length);
   return {
     ...meeting,
     segments: ordered,
     text: ordered.map((s) => s.text).filter(Boolean).join("\n\n"),
-    speakers: { ...meeting.speakers, ...event.speakers },
+    speakers: event.replace_speakers ? (event.speakers || {}) : { ...meeting.speakers, ...event.speakers },
     processing: event.processing || meeting.processing,
     transcript_revision: event.revision,
     content_revision: changed ? event.revision : meeting.content_revision,

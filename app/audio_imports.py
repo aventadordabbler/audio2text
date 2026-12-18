@@ -141,6 +141,19 @@ class AudioImportService:
             raise MeetingError("上传会话不存在", 404)
         return directory, meta
 
+    def _chunk_upload_for_meeting(self, meeting_id, user_id):
+        uploads = self.store.path.parent / ".audio-uploads"
+        if not uploads.exists():
+            return None
+        for directory in uploads.glob("chunked-*"):
+            try:
+                meta = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if meta.get("meeting_id") == meeting_id and (user_id is None or meta.get("user_id") == user_id):
+                return directory, meta
+        return None
+
     async def start_chunked(self, title, language, files, user_id=None, minutes_format_id=None,
                             key_speaker_ids=None, meeting_level="公开", echo_cancellation_enabled=False,
                             echo_delay_ms=None):
@@ -307,12 +320,13 @@ class AudioImportService:
             return meeting
 
     async def fail_chunked(self, upload_id, user_id=None, error="音频上传失败，请重新导入"):
-        directory, meta = self._read_chunk_meta(upload_id, user_id)
-        meeting_id = meta.get("meeting_id")
-        if meeting_id:
-            await self._update(meeting_id, status="failed", stage="initializing", error=error[:500])
-        shutil.rmtree(directory, ignore_errors=True)
-        return {"meeting_id": meeting_id, "status": "failed"}
+        async with self.chunk_lock:
+            directory, meta = self._read_chunk_meta(upload_id, user_id)
+            meeting_id = meta.get("meeting_id")
+            if meeting_id:
+                await self._update(meeting_id, status="failed", stage="initializing", error=error[:500])
+            shutil.rmtree(directory, ignore_errors=True)
+            return {"meeting_id": meeting_id, "status": "failed"}
 
     async def _decode(self, directory, source_name="source.wav", continue_capture=False):
         archive = await _disk(AudioArchive, directory)
@@ -366,9 +380,11 @@ class AudioImportService:
         with self.store._connection() as db:
             db.execute("""UPDATE meeting_imports SET status = 'failed', error = '导入多次中断，请重试处理'
                 WHERE status IN ('queued', 'running') AND attempts >= 3""")
+            db.execute("""UPDATE meeting_imports SET status = 'failed', error = '分片上传中断，请继续上传或重试处理'
+                WHERE status = 'queued' AND stage = 'initializing'""")
             db.execute("UPDATE meeting_imports SET status = 'queued' WHERE status = 'running'")
             return [row[0] for row in db.execute(
-                "SELECT meeting_id FROM meeting_imports WHERE status = 'queued' AND stage != 'initializing'"
+                "SELECT meeting_id FROM meeting_imports WHERE status = 'queued'"
             )]
 
     async def start(self):
@@ -387,10 +403,18 @@ class AudioImportService:
         task.add_done_callback(finished)
 
     async def retry(self, meeting_id):
+        job = await _disk(self._job, meeting_id)
+        if meeting_id in self.tasks:
+            raise MeetingError("只有失败的导入任务可以重试")
+        if job["stage"] == "initializing" and job["status"] in {"queued", "failed"}:
+            upload = self._chunk_upload_for_meeting(meeting_id, None)
+            if upload is None:
+                raise MeetingError("分片上传文件已失效，请重新导入")
+            return await self.complete_chunked(upload[1]["upload_id"], upload[1]["user_id"])
+        if job["status"] != "failed":
+            raise MeetingError("只有失败的导入任务可以重试")
         async with self.lock:
-            job = await _disk(self._job, meeting_id)
-            if job["status"] != "failed" or meeting_id in self.tasks:
-                raise MeetingError("只有失败的导入任务可以重试")
+            await self.diarization.reset_for_retry(meeting_id)
             await self._update(meeting_id, status="queued", error="", attempts=0)
             self._schedule(meeting_id)
             return await _disk(self.store.get, meeting_id)

@@ -57,10 +57,6 @@ def global_timeline(directory, centers, state):
     """Stream the feature journal; only keep the revisable rolling tail in memory."""
     vectors = [_unit_vector(center) for center in centers]
     identities = _global_center_identities(vectors, state.value["speakers"])
-    names = dict(state.names)
-    anonymous_count = sum(
-        not speaker.get("registered") for speaker in state.value["speakers"].values()
-    )
     stable_ids = {
         track["speaker_id"] for track in state.value.get("tracks", {}).values()
         if track.get("status") == "stable" and track.get("speaker_id")
@@ -69,9 +65,14 @@ def global_timeline(directory, centers, state):
     identities = [identity or uuid4().hex for identity in identities]
     path = directory / "speaker-timeline.jsonl"
     temporary = path.with_suffix(".tmp")
-    pending, aliases = [], {}
+    pending, active_ids = [], []
+    active_set = set()
     with temporary.open("w", encoding="utf-8") as output:
         def write(turn):
+            for identity in turn["speaker_ids"]:
+                if identity not in active_set:
+                    active_set.add(identity)
+                    active_ids.append(identity)
             output.write(json.dumps(turn, ensure_ascii=False, separators=(",", ":")) + "\n")
 
         with state.log.open(encoding="utf-8") as source:
@@ -104,16 +105,7 @@ def global_timeline(directory, centers, state):
                             and online_identity not in assigned and local.get("clean_ms", 0) >= 350:
                         identity = online_identity
                     if identity:
-                        if identity not in names:
-                            speaker = state.value["speakers"].get(identity)
-                            if speaker and speaker.get("registered"):
-                                names[identity] = {"name": speaker["name"]}
-                            else:
-                                anonymous_count += 1
-                                names[identity] = {"name": f"说话人 {anonymous_count}"}
                         assigned.add(identity)
-                        if online_identity:
-                            aliases.setdefault(online_identity, set()).add(identity)
                     mapping[local["local_id"]] = identity
                 for turn in entry["turns"]:
                     ids = [mapping.get(i) for i in turn["local_ids"]]
@@ -126,9 +118,15 @@ def global_timeline(directory, centers, state):
         output.flush()
         os.fsync(output.fileno())
     temporary.replace(path)
-    for old, replacements in aliases.items():
-        if len(replacements) == 1 and old not in replacements:
-            names[old] = {**names[old], "merged_into": next(iter(replacements))}
+    names = {}
+    anonymous_count = 0
+    for identity in active_ids:
+        speaker = state.value["speakers"].get(identity)
+        if speaker and speaker.get("registered"):
+            names[identity] = {"name": speaker["name"]}
+        else:
+            anonymous_count += 1
+            names[identity] = {"name": f"说话人 {anonymous_count}"}
     return names
 
 

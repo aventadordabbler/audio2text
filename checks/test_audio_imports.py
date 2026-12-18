@@ -914,3 +914,46 @@ def test_meeting_echo_settings_are_validated_and_persisted(tmp_path):
     assert disabled["echo_delay_ms"] is None
     with pytest.raises(MeetingError, match="回声传播延时"):
         store.create("缺少离线延时", echo_cancellation_enabled=True, import_pending=True)
+
+
+async def test_model_configs_are_admin_only(tmp_path):
+    app = build(tmp_path)
+    payload = {"base_url": "http://127.0.0.1:9/v1", "model": "fixture"}
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        await login(client)
+        assert (await client.get("/api/model-configs")).status_code == 403
+        assert (await client.put("/api/model-configs/asr", json=payload)).status_code == 403
+        assert (await client.post("/api/model-configs/asr/test", json=payload)).status_code == 403
+        await admin_login(client)
+        assert (await client.put("/api/model-configs/asr", json=payload)).status_code == 200
+
+
+async def test_chunked_initializing_import_recovers_and_admin_can_retry(tmp_path):
+    content = wav_bytes(1, 16000, 1)
+    app = build(tmp_path)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        await login(client)
+        started = await client.post("/api/meetings/import/chunked", json={
+            "title": "可恢复分片", "filename": "recover.wav", "file_size": len(content),
+            "total_chunks": 1, "chunk_size": 1024 * 1024,
+        })
+        upload_id = started.json()["upload_id"]
+        await client.put(f"/api/meetings/import/chunked/{upload_id}/0", content=content,
+                         headers={"X-Chunk-SHA256": hashlib.sha256(content).hexdigest()})
+        meeting_id = started.json()["meeting"]["id"]
+    restarted = build(tmp_path)
+    async with restarted.router.lifespan_context(restarted), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=restarted), base_url="http://test"
+    ) as client:
+        await login_existing(client)
+        recovered = (await client.get(f"/api/meetings/{meeting_id}")).json()
+        assert recovered["import_job"]["status"] == "failed"
+        assert recovered["import_job"]["stage"] == "initializing"
+        await admin_login(client)
+        assert (await client.post(f"/api/meetings/{meeting_id}/import/retry")).status_code == 202
+        completed = await settled(client, meeting_id)
+        assert completed["import_job"]["status"] == "ready"

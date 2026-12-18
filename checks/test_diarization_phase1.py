@@ -11,13 +11,14 @@ from app.audio import SpeechSession, StreamOptions
 from app.config import Settings
 from app.diarization.clustering import cluster_file
 from app.diarization.finalize import global_timeline, label_document
+from app.diarization.device import device_error, resolve_device
 from app.diarization.models import Models, cuda_device
 from app.diarization.service import DiarizationService
 from app.diarization.state import SpeakerState, label_segment
 from app.diarization.worker import ModelWorker, WorkerError
 from app.meetings import MeetingStore
 from app.recordings import AudioArchive
-from app.transcripts import plain_text
+from app.transcripts import TranscriptStore, plain_text
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "voiceprint_diarization_phase1.json"
@@ -37,6 +38,17 @@ def test_cuda_device_requires_cuda(monkeypatch):
         assert "CUDA" in str(error)
     else:
         raise AssertionError("cuda_device must reject a missing CUDA runtime")
+
+
+def test_device_selection_reports_missing_ascend_runtime(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert "Ascend NPU" in device_error("npu")
+    try:
+        resolve_device("npu")
+    except RuntimeError as error:
+        assert "torch_npu" in str(error)
+    else:
+        raise AssertionError("NPU selection must require torch_npu")
 
 
 def test_worker_preserves_child_exception_details(caplog):
@@ -271,6 +283,58 @@ def test_global_timeline_rejects_ambiguous_registered_center(tmp_path):
     assert timeline[0]["speaker_ids"] not in (["speaker-a"], ["speaker-b"])
     anonymous = [value for key, value in names.items() if key not in {"speaker-a", "speaker-b"}]
     assert anonymous == [{"name": "说话人 1"}]
+
+
+def test_global_timeline_renumbers_current_anonymous_identities(tmp_path):
+    state = SimpleNamespace()
+    state.value = {
+        "speakers": {
+            f"old-{index}": {"name": f"说话人 {index + 1}", "embedding": [1.0, 0.0], "registered": False}
+            for index in range(16)
+        },
+        "tracks": {}, "turns": [],
+    }
+    state.log = tmp_path / "speaker-features.jsonl"
+    state.log.write_text(json.dumps({
+        "start": 0, "end": 16000,
+        "evidence": [{"local_id": 0, "speaker_id": "old-0", "embedding": [1.0, 0.0], "clean_ms": 1000}],
+        "turns": [{"start_ms": 0, "end_ms": 1000, "local_ids": [0]}],
+    }) + "\n")
+
+    names = global_timeline(tmp_path, [[1.0, 0.0]], state)
+
+    assert list(names.values()) == [{"name": "说话人 1"}]
+
+
+def test_reset_for_retry_clears_meeting_diarization_state(tmp_path):
+    for name in ("speaker-state.json", "speaker-features.jsonl", "speaker-timeline.jsonl", "speaker-timeline.tmp",
+                 "speaker-corrections.json"):
+        (tmp_path / name).write_text("fixture")
+    service = DiarizationService.__new__(DiarizationService)
+    service.store = SimpleNamespace(
+        directory=lambda _meeting_id: tmp_path,
+        transcript=lambda _meeting_id: SimpleNamespace(reset_speakers=lambda: None),
+    )
+
+    asyncio.run(service.reset_for_retry("meeting"))
+
+    assert not list(tmp_path.glob("speaker-*"))
+
+
+def test_transcript_reset_speakers_clears_previous_assignments(tmp_path):
+    transcript = TranscriptStore(tmp_path)
+    transcript.update(
+        segments=[{"segment_id": 0, "text": "内容", "start_ms": 0, "end_ms": 1000,
+                   "speaker_ids": ["old"], "speaker_status": "assigned", "speaker_turns": []}],
+        speakers={"old": {"name": "旧身份"}},
+    )
+
+    transcript.reset_speakers()
+    document = transcript.read()
+
+    assert document["speakers"] == {}
+    assert document["segments"][0]["speaker_ids"] == []
+    assert document["segments"][0]["speaker_status"] == "pending"
 
 
 def test_diarization_candidates_follow_meeting_scope():

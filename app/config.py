@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +19,7 @@ class Settings(BaseSettings):
     database_path: Path | None = None
     diarization_model_dir: Path = Path("models/diarization")
     diarization_segmentation_dir: Path = Path("models/pyannote/segmentation-3.0")
+    diarization_device: Literal["auto", "cuda", "npu"] = "auto"
     diarization_max_workers: int = Field(default=8, ge=1, le=16)
     diarization_worker_idle_timeout_seconds: float = Field(default=30, ge=0, le=3600)
     diarization_threads: int = Field(default=2, ge=1, le=32)

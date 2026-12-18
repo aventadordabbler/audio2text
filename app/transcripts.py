@@ -67,12 +67,21 @@ def apply_event(document, event):
     for segment in event.get("upsert_segments", []):
         segments[segment["segment_id"]] = segment
     document["segments"] = sorted(segments.values(), key=lambda s: (s["start_ms"], s["segment_id"]))
-    document["speakers"].update(event.get("speakers", {}))
+    if event.get("replace_speakers"):
+        document["speakers"] = deepcopy(event.get("speakers", {}))
+    else:
+        document["speakers"].update(event.get("speakers", {}))
+    if event.get("reset_speakers"):
+        document["segments"] = [
+            {**segment, "speaker_ids": [], "speaker_status": "pending", "speaker_turns": []}
+            for segment in document["segments"]
+        ]
     document["next_segment_id"] = max(document["next_segment_id"], event.get("next_segment_id", 0))
     if "processing" in event:
         document["processing"] = event["processing"]
     document["revision"] = event["revision"]
-    if event.get("upsert_segments") or event.get("remove_segment_ids") or event.get("speakers"):
+    if (event.get("upsert_segments") or event.get("remove_segment_ids")
+            or event.get("speakers") or event.get("replace_speakers") or event.get("reset_speakers")):
         document["content_revision"] = event["revision"]
 
 
@@ -162,18 +171,38 @@ class TranscriptStore:
             return self._append(document, {"type": "final", **segment,
                 "next_segment_id": segment_id + 1, "upsert_segments": [segment] if text else []})
 
-    def update(self, *, segments=(), remove=(), speakers=None, processing=None, expected_revision=None):
+    def update(self, *, segments=(), remove=(), speakers=None, processing=None,
+               expected_revision=None, replace_speakers=False):
         with self.locked():
             document, _ = self._read()
             if expected_revision is not None and expected_revision != document["revision"]:
                 return None
             payload = {"type": "transcript.update", "upsert_segments": list(segments),
                        "remove_segment_ids": list(remove), "speakers": speakers or {}}
+            if replace_speakers:
+                payload["replace_speakers"] = True
             payload["next_segment_id"] = max(
                 [document["next_segment_id"], *(s["segment_id"] + 1 for s in segments)])
             if processing is not None:
                 payload.update(type="processing", processing=processing)
             return self._append(document, payload)
+
+    def reset_speakers(self):
+        with self.locked():
+            document, _ = self._read()
+            needs_reset = bool(document["speakers"]) or any(
+                segment.get("speaker_ids") or segment.get("speaker_status") != "pending"
+                or segment.get("speaker_turns")
+                for segment in document["segments"]
+            )
+            if not needs_reset:
+                return None
+            return self._append(document, {
+                "type": "transcript.update",
+                "speakers": {},
+                "replace_speakers": True,
+                "reset_speakers": True,
+            })
 
     def replace_text(self, text):
         document = self.read()

@@ -1,0 +1,63 @@
+# Official CANN registry. Replace the chip segment for 910B, A3, or 950.
+ARG ASCEND_BASE_IMAGE=quay.io/ascend/cann:9.2.2-310p-ubuntu22.04-py3.12
+
+FROM registry.neuro.com/library/uv:0.11.26 AS uv
+
+FROM registry.neuro.com/library/node:24-slim AS frontend
+WORKDIR /frontend
+ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
+FROM ${ASCEND_BASE_IMAGE}
+
+ARG TARGETARCH
+ARG ASCEND_CANN_ENV=/usr/local/Ascend/ascend-toolkit/set_env.sh
+ARG TORCH_NPU_PACKAGE=2.12.0.post3
+
+WORKDIR /app
+ENV ASCEND_CANN_ENV=${ASCEND_CANN_ENV} \
+    DIARIZATION_DEVICE=npu \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update; \
+    apt-get install -y --no-install-recommends libgomp1 libsndfile1 ffmpeg; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=uv /uv /uvx /bin/
+COPY pyproject.toml README.md uv.lock ./
+RUN uv venv .venv
+
+RUN set -eux; \
+    case "$TARGETARCH" in \
+        arm64) torch_version='2.12.0' ;; \
+        amd64) torch_version='2.12.0+cpu' ;; \
+        *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    uv pip install --python .venv/bin/python \
+        --index-url https://download.pytorch.org/whl/cpu \
+        "torch==${torch_version}" "torchaudio==2.11.0"; \
+    uv pip install --python .venv/bin/python --no-deps \
+        --index-url https://pypi.org/simple \
+        "torch-npu==${TORCH_NPU_PACKAGE}"
+
+# Diarization passes in-memory waveforms, so NPU images do not need TorchCodec's CUDA wheel.
+RUN uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt \
+        > /tmp/requirements.txt; \
+    grep -Ev '^(torch|torchaudio|torchcodec)([<=>!~]|$)|^(cuda-|nvidia-|triton([<=>!~]|$))' \
+        /tmp/requirements.txt > /tmp/app-requirements.txt; \
+    uv pip install --python .venv/bin/python --no-deps -r /tmp/app-requirements.txt; \
+    rm -f /tmp/requirements.txt /tmp/app-requirements.txt
+
+COPY app ./app
+COPY --from=frontend /frontend/dist ./web/dist
+COPY main.py ./main.py
+
+RUN bash -lc 'source "$ASCEND_CANN_ENV" && .venv/bin/python -c "import importlib.metadata as metadata, torch, torchaudio, torch_npu; assert torch.__version__.startswith(\"2.12.\"), torch.__version__; assert torchaudio.__version__.startswith(\"2.11.\"), torchaudio.__version__; assert hasattr(torch, \"npu\"); print(\"Verified PyTorch\", torch.__version__, \"TorchAudio\", torchaudio.__version__, \"TorchNPU\", metadata.version(\"torch-npu\"))"'
+
+ENV PATH="/app/.venv/bin:$PATH"
+EXPOSE 8000
+ENTRYPOINT ["/bin/bash", "-lc", "source \"$ASCEND_CANN_ENV\" && exec \"$@\"", "--"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

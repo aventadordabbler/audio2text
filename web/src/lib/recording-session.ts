@@ -38,6 +38,8 @@ interface ServerMessage {
   upsert_segments?: TranscriptSegment[]
   remove_segment_ids?: number[]
   speakers?: Meeting["speakers"]
+  replace_speakers?: boolean
+  reset_speakers?: boolean
   processing?: ProcessingState
 }
 
@@ -112,15 +114,20 @@ export class RecordingSession {
     }
     const removed = new Set(message.remove_segment_ids || [])
     const segments = new Map((meeting.segments || []).filter((s) => !removed.has(s.segment_id)).map((s) => [s.segment_id, s]))
+    if (message.reset_speakers) {
+      for (const segment of segments.values()) {
+        segments.set(segment.segment_id, { ...segment, speaker_ids: [], speaker_status: "pending", speaker_turns: [] })
+      }
+    }
     for (const segment of message.upsert_segments || []) segments.set(segment.segment_id, segment)
     const ordered = [...segments.values()].sort((a, b) => a.start_ms - b.start_ms || a.segment_id - b.segment_id)
     this.nextSegment = Math.max(this.nextSegment, message.next_segment_id ?? 0)
     this.update({ meeting: { ...meeting, segments: ordered,
       text: ordered.map((s) => s.text).filter(Boolean).join("\n\n"),
-      speakers: { ...meeting.speakers, ...message.speakers },
+      speakers: message.replace_speakers ? (message.speakers || {}) : { ...meeting.speakers, ...message.speakers },
       processing: message.processing || meeting.processing,
       next_segment_id: this.nextSegment, transcript_revision: message.revision,
-      content_revision: (message.upsert_segments?.length || message.remove_segment_ids?.length || Object.keys(message.speakers || {}).length)
+      content_revision: (message.upsert_segments?.length || message.remove_segment_ids?.length || message.reset_speakers || message.replace_speakers || Object.keys(message.speakers || {}).length)
         ? message.revision : meeting.content_revision,
     } })
   }

@@ -13,6 +13,7 @@ def main():
     parser.add_argument("--segmentation-dir", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--device", choices=("auto", "cuda", "npu"), default="auto")
     args = parser.parse_args()
     output = sys.stdout
     def send(value):
@@ -23,7 +24,7 @@ def main():
         try:
             from .models import Models
             from .clustering import cluster_file
-            models = Models(args.models, args.segmentation_dir, args.threads, args.batch_size)
+            models = Models(args.models, args.segmentation_dir, args.threads, args.batch_size, args.device)
             send({"ready": True, "model_tag": models.tag})
         except Exception as exc:
             trace = traceback.format_exc()

@@ -1,6 +1,6 @@
 services:
   app:
-    image: registry.neuro.com/library/audio2text:1.2.0
+    image: registry.neuro.com/library/audio2text:1.2.2
     profiles: [app]
     container_name: audio2text-server
     restart: unless-stopped
@@ -23,6 +23,7 @@ services:
       ASR_OFFLINE_FULL_FILE_SECONDS: ${ASR_OFFLINE_FULL_FILE_SECONDS:-60}
       DIARIZATION_MODEL_DIR: /app/models/diarization
       DIARIZATION_SEGMENTATION_DIR: /app/models/pyannote/segmentation-3.0
+      DIARIZATION_DEVICE: ${DIARIZATION_DEVICE:-auto}
       DIARIZATION_MAX_WORKERS: ${DIARIZATION_MAX_WORKERS:-2}
       DIARIZATION_WORKER_IDLE_TIMEOUT_SECONDS: ${DIARIZATION_WORKER_IDLE_TIMEOUT_SECONDS:-30}
       DIARIZATION_THREADS: ${DIARIZATION_THREADS:-2}

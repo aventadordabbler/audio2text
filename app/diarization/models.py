@@ -1,4 +1,4 @@
-"""3D-Speaker model components with CUDA pyannote inference."""
+"""3D-Speaker model components with CUDA or Ascend NPU inference."""
 from __future__ import annotations
 
 import hashlib
@@ -11,12 +11,11 @@ import torchaudio.compliance.kaldi as kaldi
 import yaml
 
 from .campplus.DTDNN import CAMPPlus
+from .device import resolve_device
 
 
 def cuda_device() -> torch.device:
-    if not torch.cuda.is_available():
-        raise RuntimeError("说话人识别需要可用的 CUDA GPU")
-    return torch.device("cuda")
+    return resolve_device("cuda")
 
 
 def read_pcm(directory, start, end):
@@ -38,11 +37,12 @@ def read_pcm(directory, start, end):
 
 
 class Models:
-    def __init__(self, root: Path, segmentation_dir: Path, threads=2, batch_size=32):
+    def __init__(self, root: Path, segmentation_dir: Path, threads=2, batch_size=32,
+                 device_type="auto"):
         torch.set_num_threads(threads)
         torch.set_num_interop_threads(1)
         self.batch_size = batch_size
-        self.device = cuda_device()
+        self.device = resolve_device(device_type)
         checkpoint = segmentation_dir / "pytorch_model.bin"
         # Local files are the only input. Fingerprint loaded assets at startup;
         # no preparation command, registry, or downloaded manifest is required.
@@ -73,7 +73,13 @@ class Models:
             device=str(self.device), ncpu=threads, disable_update=True,
             disable_pbar=True, disable_log=True, trust_remote_code=False)
         from pyannote.audio import Model, Inference
-        self.segmentation = Model.from_pretrained(str(checkpoint), map_location=self.device)
+        from pyannote.audio.core.task import Problem, Resolution, Specifications
+        from torch.torch_version import TorchVersion
+
+        # PyTorch 2.12 defaults to safe checkpoint loading. This local, hashed
+        # checkpoint contains these four pyannote metadata classes.
+        with torch.serialization.safe_globals([TorchVersion, Problem, Resolution, Specifications]):
+            self.segmentation = Model.from_pretrained(str(checkpoint), map_location=self.device)
         self.segmentation.eval()
         self.inference = Inference(self.segmentation, window="whole", device=self.device)
 
@@ -118,12 +124,13 @@ class Models:
             return result
         embeddings = []
         for start in range(0, len(jobs), self.batch_size):
-            batch = torch.from_numpy(np.stack(jobs[start:start + self.batch_size])).to(self.device)
+            batch = torch.from_numpy(np.stack(jobs[start:start + self.batch_size]))
             with torch.inference_mode():
                 features = torch.vmap(
                     lambda clip: kaldi.fbank(clip.unsqueeze(0), num_mel_bins=80,
                                               sample_frequency=16000, dither=0)
                 )(batch)
+                features = features.to(self.device)
                 features = features - features.mean(1, keepdim=True)
                 embeddings.append(torch.nn.functional.normalize(self.embedding(features), dim=1))
         embeddings = torch.cat(embeddings)
